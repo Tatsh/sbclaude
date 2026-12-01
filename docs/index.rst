@@ -1,9 +1,23 @@
 sbclaude
-=============================
+========
 
 .. include:: badges.rst
 
-Run Claude Code in a throwaway Docker container with no sandbox and no permission prompts, against configurable host mounts, with an optional mobile reverse-engineering toolchain.
+Run Claude Code, Codex, Muse Code, or opencode in a Docker container with configurable host mounts.
+
+.. only:: html
+
+   .. toctree::
+      :caption: User guides
+      :maxdepth: 2
+
+      getting-started
+      codex
+      agents
+      configuration
+      host-access
+      gentoo
+      tools
 
 Commands
 --------
@@ -14,7 +28,6 @@ Commands
 
 .. only:: html
 
-   Indices and tables
-   ==================
+   Index
+   =====
    * :ref:`genindex`
-   * :ref:`modindex`

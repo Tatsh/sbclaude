@@ -65,7 +65,6 @@ ebuilds
 eeyore
 elif
 endswith
-enoent
 esac
 esbenp
 esbonio
@@ -299,6 +298,7 @@ thps
 tianon
 tini
 tmpfs
+toctree
 tomlkit
 tomllib
 tomlq

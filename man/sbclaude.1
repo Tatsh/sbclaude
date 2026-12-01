@@ -31,7 +31,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .SH NAME
 sbclaude \- sbclaude v0.3.0
 .sp
-Run Claude Code in a throwaway Docker container with no sandbox and no permission prompts, against configurable host mounts, with an optional mobile reverse\-engineering toolchain.
+Run Claude Code, Codex, Muse Code, or opencode in a Docker container with configurable host mounts.
 .SH COMMANDS
 .SS sbclaude
 .sp
@@ -54,7 +54,7 @@ sbclaude [OPTIONS] [COMMAND] [ARGS]...
 Options
 .INDENT 0.0
 .TP
-.B \-r, \-\-remote
+.B \-m, \-\-remote
 Launch Codex using the running remote\-control service.
 .UNINDENT
 .INDENT 0.0
@@ -211,7 +211,7 @@ Extra read\-only mount.
 .UNINDENT
 .INDENT 0.0
 .TP
-.B \-\-remote
+.B \-m, \-\-remote
 Open Codex on the paired host with this box as the execution environment.
 .UNINDENT
 .INDENT 0.0
