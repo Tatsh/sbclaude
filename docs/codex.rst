@@ -8,16 +8,15 @@ package directory and cannot run from the executable mount alone.
 One chat in the terminal and on your phone
 ------------------------------------------
 
-From a project directory on an already paired host, run:
+On a paired host, start Codex from the project directory.
 
 .. code-block:: sh
 
    sbclaude -m
 
-Codex opens at its normal interactive prompt. Type your first message there. In the ChatGPT
-mobile app, select the paired host and open the chat with the box name. Both clients can send
-messages to the same conversation while the terminal is open. Run the command again for another
-box using the same host pairing.
+Codex opens at its interactive prompt. Type your first message there. In the ChatGPT mobile
+app, select the paired host and open the chat with the box name. You can send messages from
+either client while the terminal is open. Additional boxes use the same host pairing.
 
 For a new host, sign in to Codex, then run these commands once:
 
@@ -26,12 +25,14 @@ For a new host, sign in to Codex, then run these commands once:
    sbclaude remote-service
    codex remote-control pair
 
-The first command installs, enables, and starts a systemd user service. The second prints a
-short-lived pairing code. Enter the code in the ChatGPT mobile app. If your host already has a
-paired remote-control service, launch a box directly with ``sbclaude -m``.
+``sbclaude remote-service`` installs, enables, and starts a systemd user service.
+``codex remote-control pair`` prints a short-lived pairing code. Enter the code in the ChatGPT
+mobile app. On a host with a paired remote-control service, run ``sbclaude -m`` directly.
 
 ``-m`` is short for ``--remote``. Use the ``run`` subcommand to pass other box options.
 For example, mount a directory read-only or supply a first message in a non-interactive shell:
+
+To run the Codex CLI inside the box, select it with ``--agent``.
 
 .. code-block:: sh
 
@@ -53,9 +54,8 @@ Local sessions
 
    sbclaude run --agent codex
 
-This starts the Codex CLI inside the box. To make Codex the default agent, set ``agent = "codex"``
-under ``[tool.sbclaude]``. The image is ``sbclaude:codex``, or ``sbclaude-gentoo:codex`` with
-``--gentoo``.
+To make Codex the default agent, set ``agent = "codex"`` under ``[tool.sbclaude]``. The default
+image is ``sbclaude:codex``. With ``--gentoo``, the box uses ``sbclaude-gentoo:codex``.
 
 Local sessions mount the host's ``CODEX_HOME`` (default ``~/.codex``) read-write at ``~/.codex``
 in the box. Codex stores its configuration, credentials, and sessions there. Remote executors
@@ -64,8 +64,8 @@ use a separate home directory.
 The local CLI runs with ``--dangerously-bypass-approvals-and-sandbox`` by default. The flag
 applies to ``exec``, ``review``, ``resume``, and ``fork``. Pass ``-e SBCLAUDE_SKIP_PERMISSIONS=0``
 to use Codex's normal permissions. The read-only binary starts with
-``-c check_for_update_on_startup=false``. Codex may report that this override selects embedded
-mode. Use ``sbclaude -m`` to start a chat on the shared host server.
+``-c check_for_update_on_startup=false``. Codex may report that the update-check setting selects
+embedded mode. Use ``sbclaude -m`` to start a chat on the shared host server.
 
 Codex boxes omit the Claude Code settings mount and recovery hooks. The ``--no-fullscreen``
 option applies only to Claude Code, and ``--session-recover`` is ignored for Codex.

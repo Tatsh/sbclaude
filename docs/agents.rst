@@ -6,26 +6,23 @@ For Codex sessions, see :doc:`codex`.
 Claude Code session recovery
 ----------------------------
 
-`cc-session-recover <https://github.com/softcane/cc-session-recover>`__ lets Claude Code pick a
-long-running task back up after a quota or rate-limit pause. It is **off by default** — enable
-it per run with ``--session-recover``, or for every run with ``recover = true`` in the config.
-When enabled, the container entrypoint runs the tool's ``install-into-project.sh`` against the
-project before launching claude, which sets up its ``SessionStart`` and ``Stop`` hooks and a
-``HANDOFF.md``.
+`cc-session-recover <https://github.com/softcane/cc-session-recover>`__ resumes a Claude Code
+task after a quota or rate-limit pause. Recovery is off by default. Enable it per run with
+``--session-recover`` or for every run with ``recover = true``.
 
-The tool is **vendored into the image as a git clone** (not the npm package) at
-``/opt/cc-session-recover``, with `PR
-#2 <https://github.com/softcane/cc-session-recover/pull/2>`__ (safer watcher argument handling
-and the opt-in ``CC_REMIND_MODE`` prompt-injection limit) applied on top. Two further patches
-keep the installer tidy: it no longer copies ``settings.example.json`` into the project, and its
-own ``.gitignore`` handling is disabled. The installer writes into the project's ``.claude/``
-(hooks and ``settings.local.json``, merged with ``jq``) and a ``HANDOFF.md``; because the
-project is bind-mounted read-write, **those files land in your real repository and persist**,
-which is why this is opt-in. Afterwards the entrypoint appends the recovery artifacts
-(``HANDOFF.md``, ``auto-continue.md``, ``session-recover.js``, ``session-recover.yaml``,
-``standing-instructions.md``, ``statusline-quota-cache.sh``, and the three hook scripts) to the
-project's ``.gitignore``, each only when absent. If the install fails, the box aborts rather
-than starting a session that silently lacks recovery.
+The image includes a Git checkout at ``/opt/cc-session-recover`` with
+`PR #2 <https://github.com/softcane/cc-session-recover/pull/2>`__ applied. The patch changes
+watcher argument handling and adds the opt-in ``CC_REMIND_MODE`` prompt-injection limit. Two
+local patches disable the installer's ``.gitignore`` edits and the copy of
+``settings.example.json``.
+
+Before starting Claude Code, the entrypoint runs ``install-into-project.sh`` in the writable
+project directory. The installer adds ``SessionStart`` and ``Stop`` hooks under ``.claude/``, merges
+``settings.local.json`` with ``jq``, and writes ``HANDOFF.md``. The files persist in your host
+checkout. The entrypoint adds missing entries to the project's ``.gitignore`` for ``HANDOFF.md``,
+``auto-continue.md``, ``session-recover.js``, ``session-recover.yaml``,
+``standing-instructions.md``, ``statusline-quota-cache.sh``, and the three hook scripts. If
+installation fails, the box stops before launching Claude Code.
 
 opencode
 --------
@@ -36,8 +33,8 @@ is. When no ``opencode`` is on ``PATH``, sbclaude downloads the latest Linux rel
 host architecture from GitHub into ``~/.cache/sbclaude/opencode`` and mounts that copy. Later
 boxes reuse the download. Delete ``~/.cache/sbclaude/opencode`` to fetch a newer release.
 
-opencode has no equivalent of ``--dangerously-skip-permissions``. The box instead sets
-``OPENCODE_PERMISSION`` to ``{"*":"allow"}``, a rule that allows every tool without a prompt.
+To allow all tools without a prompt, the box sets ``OPENCODE_PERMISSION`` to ``{"*":"allow"}``.
+opencode does not support Claude Code's ``--dangerously-skip-permissions`` flag.
 Override the rule with ``-e OPENCODE_PERMISSION=...``. The mounted binary is read-only, and
 self-update is disabled with ``OPENCODE_DISABLE_AUTOUPDATE=1``.
 
@@ -48,10 +45,9 @@ a sign-in made in the box with ``opencode auth login`` persists on the host. A d
 host relocates with ``XDG_CONFIG_HOME`` or its siblings is mounted at the default path inside
 the box.
 
-For opencode, ``~/.claude`` is not mounted, ``settings.json`` is not patched,
-``--no-fullscreen`` has no effect, and ``--session-recover`` is ignored with a note. The box
-runs ``sbclaude:opencode``, an image without Claude Code's managed settings or
-cc-session-recover.
+The ``sbclaude:opencode`` image omits Claude Code's managed settings and cc-session-recover.
+sbclaude does not mount ``~/.claude`` or patch ``settings.json`` for opencode. It ignores
+``--no-fullscreen`` and prints a note if you request ``--session-recover``.
 
 Muse Code
 ---------
@@ -71,25 +67,24 @@ Muse Code stores its settings in ``~/.config/muse``, its session logs in
 created on the host when missing and mounted read-write. A directory the host relocates with
 ``XDG_CONFIG_HOME`` or ``XDG_DATA_HOME`` is mounted at the default path inside the box.
 
-For Muse Code, ``~/.claude`` is not mounted, ``settings.json`` is not patched,
-``--no-fullscreen`` has no effect, and ``--session-recover`` is ignored with a note. The box
-runs ``sbclaude:muse``, an image without Claude Code's managed settings or cc-session-recover.
+The ``sbclaude:muse`` image omits Claude Code's managed settings and cc-session-recover.
+sbclaude does not mount ``~/.claude`` or patch ``settings.json`` for Muse Code. It ignores
+``--no-fullscreen`` and prints a note if you request ``--session-recover``.
 
 MCP servers
 -----------
 
-MCP server configs live in your mounted ``~/.claude.json``, so they carry into the box — but the
-server **command must be runnable inside the container**. A host Python *venv* won't work: its
-``bin/python`` symlinks to a host-only interpreter (e.g. ``/usr/bin/python3.13``), which doesn't
-exist in the box. The image includes Python 3 at ``/opt/venv``, the ``mcp`` SDK, ``pre-commit``,
-and ``uv``. Run the server with one of the following commands:
+Claude Code reads MCP server settings from the mounted ``~/.claude.json``. The server command must
+run inside the box. A host virtual environment can link ``bin/python`` to an interpreter path
+that exists only on the host, such as ``/usr/bin/python3.13``. The image includes Python 3 at
+``/opt/venv``, the ``mcp`` SDK, ``pre-commit``, and ``uv``.
 
-- ``uv run /abs/path/to/server.py`` — best: reads the script's PEP 723 deps, works on the host
-  too. Example: ``claude mcp add ghidra -- uv run ~/dev/ghidra-mcp/bridge_mcp_ghidra.py``.
-- ``/opt/venv/bin/python3 /abs/path/to/server.py`` — the container's venv Python (has ``mcp``
-  pre-installed); container-only. ``/opt/venv/bin`` is first on ``PATH``, so a bare ``python3``
-  resolves here too.
+- ``uv run /abs/path/to/server.py`` reads the script's PEP 723 dependencies on the host or in the
+  box. For example, register a server with
+  ``claude mcp add ghidra -- uv run ~/dev/ghidra-mcp/bridge_mcp_ghidra.py``.
+- ``/opt/venv/bin/python3 /abs/path/to/server.py`` runs the server with the box's installed ``mcp``
+  SDK. The command ``python3`` uses the same interpreter because ``/opt/venv/bin`` is first on
+  ``PATH``.
 
-A server that talks to a process on the host (e.g. a Ghidra GUI on ``localhost``) works out of
-the box because the box defaults to host networking; pass ``--net bridge`` only if you want to
-isolate it.
+With the default host network, a server in the box can connect to a host process such as the
+Ghidra GUI on ``localhost``. Pass ``--net bridge`` for network isolation.

@@ -1,19 +1,21 @@
 Gentoo boxes
 ============
 
-``--gentoo`` (config key ``gentoo``) runs an image built from a Gentoo stage3, for editing
-ebuilds and testing their builds. It ships pkgcheck, pkgdev, gentoolkit, portage-utils, git, and
-sudo. The Debian image's RE toolchain, ``webshot``, Qt, and Rust are absent, although their run
-flags still mount what they mount. ``sbclaude build --gentoo`` builds the image ahead of time,
-and the first ``run --gentoo`` builds it otherwise. The images are ``sbclaude-gentoo:latest``,
-``sbclaude-gentoo:opencode``, ``sbclaude-gentoo:muse``, and ``sbclaude-gentoo:codex``.
+Use ``--gentoo`` (config key ``gentoo``) to edit and test ebuilds in a Gentoo stage3 image. The
+image includes pkgcheck, pkgdev, gentoolkit, portage-utils, Git, and sudo. The Debian image's
+reverse-engineering tools, ``webshot``, Qt, and Rust are absent. Options for mounting host tools
+still apply.
 
-emerge and ebuild run as root, and ``--gentoo`` therefore implies ``--sudo``.
+The first ``run --gentoo`` builds the image. Use ``sbclaude build --gentoo`` to build it in advance.
+The agent selects one of four images: ``sbclaude-gentoo:latest``, ``sbclaude-gentoo:opencode``,
+``sbclaude-gentoo:muse``, or ``sbclaude-gentoo:codex``. The ``emerge`` and ``ebuild`` commands run
+as root. For that reason, ``--gentoo`` implies ``--sudo``.
 
 .. code:: sh
 
    sbclaude run --gentoo -p ~/dev/my-overlay
-   #   inside: pkgcheck scan
+   # In the box, run the following commands.
+   #           pkgcheck scan
    #           pkgdev manifest
    #           sudo ebuild dev-libs/foo/foo-1.0.ebuild clean test
    #           sudo emerge --oneshot =dev-libs/foo-1.0
@@ -21,12 +23,11 @@ emerge and ebuild run as root, and ``--gentoo`` therefore implies ``--sudo``.
 Host Portage
 ------------
 
-On a Gentoo host, the box receives the following from the host:
+On a Gentoo host, sbclaude uses these Portage paths:
 
-- ``/etc/portage``, copied into the box on its first start. The host's USE flags, CFLAGS, and
-  profile are what its binary packages were built with, and emerge only takes a binary package
-  whose settings match. After the copy, the box owns its configuration, and a change made in the
-  box to ``package.use`` or ``package.accept_keywords`` persists with the saved box.
+- ``/etc/portage`` is copied into the box on first start. Portage accepts binary packages with
+  matching USE flags, CFLAGS, and profile settings. Edits to the copy, including ``package.use``
+  and ``package.accept_keywords``, persist in the saved box without changing the host config.
 - ``/var/db/repos``, read-only.
 - ``PKGDIR``, read-only, with ``--usepkg`` added to ``EMERGE_DEFAULT_OPTS``. Dependencies
   install from the host's binary packages instead of compiling.
@@ -40,20 +41,20 @@ The box registers the project as a repository when the project has ``profiles/re
 ``emerge`` and ``ebuild`` then build from the working tree, and a checkout of ``gentoo.git``
 replaces the host's copy of the tree.
 
-The box turns off the four namespace sandboxes (``ipc-sandbox``, ``mount-sandbox``,
-``network-sandbox``, and ``pid-sandbox``). Each needs ``CAP_SYS_ADMIN``, and the box does not
-have it. ``sandbox``, ``usersandbox``, and ``userpriv`` work as usual. ``buildpkg`` is off too,
+The box lacks ``CAP_SYS_ADMIN`` and disables the four Portage features that require it:
+``ipc-sandbox``, ``mount-sandbox``, ``network-sandbox``, and ``pid-sandbox``. The ``sandbox``,
+``usersandbox``, and ``userpriv`` features remain available. Portage also disables ``buildpkg``
 because ``PKGDIR`` is read-only.
 
 Host packages with no binary package
 ------------------------------------
 
-``sudo sbclaude-host-quickpkg ATOM...`` packages an ebuild installed on the host that ``PKGDIR``
-does not have, from the host's installed files, and installs it in the box. The host's ``/usr``
-and ``/var/db/pkg`` are mounted read-only for this, and ``quickpkg`` reads each package's
-``CONTENTS`` there. Only the requested packages are copied. Their dependencies must already be
-installed in the box or be requested in the same command. Files the host installed outside
-``/usr`` (under ``/etc``, for example) are not mounted and are not included.
+If ``PKGDIR`` lacks a binary package for an ebuild installed on the host, run
+``sudo sbclaude-host-quickpkg ATOM...`` inside the box. The helper reads package manifests
+(``CONTENTS``) from the host's read-only ``/var/db/pkg`` mount and packages installed files from
+the read-only ``/usr`` mount. It installs only the requested packages. Install dependencies
+beforehand or include them in the command. Files installed outside ``/usr``, such as files under
+``/etc``, are excluded.
 
 Saved state
 -----------
@@ -68,17 +69,17 @@ the parts of the box's home directory that are not mounted. Bind mounts (the pro
 ``~/.claude``, and the host Portage directories) are not saved, and neither are ``/tmp`` (a
 tmpfs) and ``/var/tmp/portage`` (a volume removed with the box).
 
-``docker commit`` copies a container's environment into the image it writes. A saved box
-therefore receives no ``-e`` at all. sbclaude writes the environment (including
-``--keyring-keys`` secrets and ``docker_args`` entries) to a file readable by the user alone and
-mounts it at ``/run/sbclaude/env``. The entrypoint and login shells export it, and the file is
-deleted when the session ends.
+``docker commit`` copies the container environment into the saved image. For a saved box, sbclaude
+writes environment variables, including ``--keyring-keys`` secrets and ``docker_args`` entries, to a
+file readable only by your user. It mounts the file at ``/run/sbclaude/env`` instead of passing
+``-e`` to Docker. The entrypoint and login shells export the variables. sbclaude deletes the file
+when the session ends.
 
-- The next Gentoo box for the project saves a box that sbclaude could not save (the terminal
-  closed, or sbclaude was killed) before starting.
-- ``sbclaude stop`` stops a Gentoo box instead of removing it, and the stopped box is saved.
-- While one Gentoo box for a project is running, a second starts from the same state and is
-  discarded on exit, with a note.
+- If closing the terminal or killing sbclaude interrupted a save, sbclaude saves the previous
+  box before starting the project's next Gentoo box.
+- ``sbclaude stop`` stops a Gentoo box and preserves it for saving.
+- If a Gentoo box is already running for the project, a second box starts from the same saved
+  image. sbclaude reports that the second box's changes will be discarded on exit.
 - ``-i``/``image`` turns saving off.
 - Each session adds one image layer. sbclaude warns past 100 layers, and when the Gentoo image
   was rebuilt after the state was saved.

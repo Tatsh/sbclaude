@@ -1,90 +1,79 @@
 Running boxes
 =============
 
-**The host must be Linux.** The host copy of ``claude`` is bind-mounted into a Linux container
-and executed there, so the host must supply an ELF build of it (a Mac's own ``claude`` is Mach-O
-and cannot run in the container); the identity mirroring reads ``os.getuid()``, for which
-Windows has no equivalent; and every device and socket the run flags pass through
-(``/dev/nvidia*``, ``/dev/dri``, ``/dev/kvm``, ``/dev/bus/usb``, ``/tmp/.X11-unix``,
-``/run/user/<uid>``, ``/var/run/usbmuxd``) is a Linux one. ``sbclaude`` refuses to start
-anywhere else rather than failing later with a Docker error. See the non-Linux host instructions
-below for the experimental override.
+sbclaude requires a Linux host by default. The container runs the host's Linux ELF executable.
+A macOS Mach-O executable cannot run in the box. sbclaude also reads the host user ID with
+``os.getuid()``, unavailable on Windows, and forwards Linux devices and sockets such as
+``/dev/nvidia*``, ``/dev/dri``, ``/dev/kvm``, ``/dev/bus/usb``, ``/tmp/.X11-unix``,
+``/run/user/<uid>``, and ``/var/run/usbmuxd``. See the Windows and macOS instructions below for
+alternatives.
 
 Four images are built on demand from one Dockerfile. ``sbclaude:latest`` runs Claude Code,
 ``sbclaude:opencode`` runs opencode, ``sbclaude:muse`` runs Muse Code, and ``sbclaude:codex``
 runs Codex. They share every layer except the last, where the Claude Code image adds its managed
-settings and cc-session-recover. All bundle everyday coding tools (Debian slim + git, ripgrep,
-Node 24/Yarn, a C toolchain, gh with gh-actions-lock, glab, uv, jq), formatters and linters kept
-at their latest upstream release (clang-format, jsonnet, jsonnetfmt, shellcheck), Qt 6
+settings and cc-session-recover. The Debian slim base includes Git, ripgrep, Node 24, Yarn, a C
+toolchain, gh with gh-actions-lock, glab, uv, and jq. Image builds fetch the latest releases of
+clang-format, jsonnet, jsonnetfmt, and shellcheck. The images also include Qt 6
 development (``qt6-base-dev`` plus ninja), a Rust toolchain (rustup stable with the
 ``wasm32-unknown-unknown`` target and ``cargo bin``, for repositories that build WebAssembly),
 ``webshot`` (a GPU Chrome driver for screenshots and visual diffs, with Chromium built in), and
 a mobile reverse-engineering toolchain (a JDK, frida, mitmproxy, dex2jar, baksmali/smali, and
 launchers for the host-mounted Ghidra, Android SDK, jadx, and apktool).
 
-Cargo keeps its registry in ``$HOME/.cargo``, which is part of the box and goes away with it, so
-a Rust build starts from an empty cache each time. Add ``rw = ["~/.cargo"]`` to keep the
-downloaded crates and git checkouts on the host between boxes.
+Cargo stores its registry in ``$HOME/.cargo`` inside the box. Each fresh box starts with an empty
+cache. Add ``rw = ["~/.cargo"]`` to reuse downloaded crates and Git checkouts across boxes.
 
 How it works
 ------------
 
-- The ``claude`` executable is **not installed** in the image. It is a self-contained native
-  binary (Node is bundled in), so the host copy is bind-mounted read-only at run time — the
-  image always tracks whatever version the host has. (Only glibc ≥ 2.17 is needed, which is why
-  the base is Debian, not Alpine/musl.)
-- Your identity is **mirrored**: ``UID/GID/USER/HOME`` are passed in and an entrypoint recreates
-  that user inside the container. This means:
-
-  - mounted ``~/.claude`` files (incl. the ``0600`` ``.credentials.json``) are owned correctly;
-  - **paths resolve identically** — a host path you paste into a prompt (``/home/you/dev/foo``)
-    is bind-mounted at that *same* absolute path inside the box.
-
-- ``--dangerously-skip-permissions`` is passed (hence the non-root user — that flag refuses
-  root), and a **patched copy** of your ``settings.json`` is mounted over the in-container one
-  with ``sandbox.enabled=false``, ``skipDangerousModePermissionPrompt=true`` (no bypass dialog)
-  and ``tui="fullscreen"``. **Your real settings file is never modified.**
-- The image **auto-builds on first use** and **rebuilds automatically** when the packaged
-  Dockerfile/entrypoint change (tracked via a content-hash label).
+- sbclaude mounts the host's ``claude`` executable read-only. The native binary bundles Node and
+  requires glibc 2.17 or newer. The image uses Debian to provide glibc.
+- The entrypoint recreates your host account using ``UID``, ``GID``, ``USER``, and ``HOME``. Your
+  user can read mounted ``~/.claude`` files, including ``.credentials.json`` with mode ``0600``.
+  Mounted paths such as ``/home/you/dev/foo`` have the same absolute path in the box and on the
+  host.
+- Claude Code runs as a non-root user with ``--dangerously-skip-permissions``. The flag rejects
+  root. sbclaude mounts a patched copy of ``settings.json`` with ``sandbox.enabled=false``,
+  ``skipDangerousModePermissionPrompt=true``, and ``tui="fullscreen"``. Only the copy changes.
+- sbclaude builds the image on first use. A content hash on the image triggers a rebuild when
+  the packaged Dockerfile or entrypoint changes.
 
 Running from a non-Linux host
 -----------------------------
 
-This is unsupported, but it can be done with caveats. Most flags such as ``--gpu``, ``--x11``,
-``--wayland``, etc will not work.
-
-Note that ``docker`` will not show an error if bind mount is missing to the daemon. You will
-need to make sure all paths are correct.
+Other host platforms are unsupported. Device and display options such as ``--gpu``, ``--x11``, and
+``--wayland`` generally require Linux. Check each bind-mount path on the Docker daemon's host.
+Docker can create an empty directory when the source path is missing.
 
 Windows
 ~~~~~~~
 
-Use WSL2. Install ``sbclaude`` and ``claude`` inside the distribution, turn on Docker Desktop's
-WSL integration (or run ``dockerd`` in the distribution itself), and keep projects on the WSL2
-filesystem rather than under ``/mnt/c``.
+Install sbclaude and Claude Code inside a WSL2 distribution. Enable Docker Desktop's WSL
+integration or run ``dockerd`` in the distribution. Store projects on the WSL2 filesystem,
+outside ``/mnt/c``.
 
 macOS
 ~~~~~
 
 1. Set environment variable ``SBCLAUDE_ALLOW_UNSUPPORTED_PLATFORM=1``.
 
-2. Pass ``--claude-binary`` with the path to a Linux build of ``claude``. This must match the
-   container architecture.
+2. Pass ``--claude-binary`` with the path to a Linux build of ``claude`` for the container
+   architecture.
 
-3. Keep ``~/.claude``, the project, and the ``claude`` binary under a path Docker Desktop shares
-   into its VM (``/Users`` is shared by default).
+3. Place ``~/.claude``, the project, and the ``claude`` binary under a path Docker Desktop shares
+   with its VM. Docker Desktop shares ``/Users`` by default.
 
 4. Set ``TMPDIR`` to a shared directory such as ``~/Library/Caches/sbclaude``.
 
-You will probably want to use ``--net bridge`` instead of ``--net host``.
+Use ``--net bridge`` for bridge networking on macOS.
 
 Install
 -------
 
 .. code:: sh
 
-   uv tool install .         # or: pipx install .
-   # the image builds itself on first `sbclaude run`; or pre-build:
+   uv tool install .         # Alternatively, use pipx install .
+   # Build now or let the first sbclaude run build the image.
    sbclaude build
 
 Usage
@@ -112,11 +101,10 @@ Usage
    sbclaude config                   # show the config file path
    sbclaude scaffold-noclip [DIR]    # write a noclip visual-regression harness into a project
 
-You can run **several boxes against the same project directory at once**. Each ``run`` gets a
-unique container name — the project name plus a short random suffix — so there is no name
-collision; override it with ``-n``. ``sbclaude ls`` lists them all, ``sbclaude stop`` stops
-every box for the current project, and ``sbclaude shell`` attaches to it (or asks you to pass
-``-n NAME`` when more than one is running).
+You can run several boxes against one project directory. Each container name combines the project
+name with a short random suffix unless you specify ``-n``. Use ``sbclaude ls`` to list boxes and
+``sbclaude stop`` to stop every box for the current project. ``sbclaude shell`` opens a shell in
+the project box. If several boxes are running for the project, select one with ``-n NAME``.
 
 ``run`` flags
 -------------
@@ -135,15 +123,15 @@ every box for the current project, and ``sbclaude shell`` attaches to it (or ask
    * - ``--usb``
      - expose ``/dev/bus/usb`` for adb over USB
    * - ``--ios``
-     - mount the host ``usbmuxd`` socket so frida reaches an iOS device over USB
+     - mount the host ``usbmuxd`` socket for Frida access to an iOS device over USB
    * - ``--docker``
      - forward the host Docker daemon socket (root on the host unless rootless)
    * - ``--gpu``
      - expose the host GPUs (NVIDIA runtime plus the DRM render nodes)
    * - ``--keyring``
-     - forward the D-Bus session bus to reach the host keyring (grants every secret)
+     - forward the D-Bus session bus, granting access to every secret in the host keyring
    * - ``--keyring-keys``
-     - copy only the named host secrets in as environment variables
+     - export selected host secrets as environment variables
    * - ``--wayland``
      - forward the Wayland socket for GUI apps (preferred over ``--x11``)
    * - ``--desktop``
@@ -173,26 +161,24 @@ every box for the current project, and ``sbclaude shell`` attaches to it (or ask
    * - ``--no-modify``
      - stop sbclaude writing anything into the project directory
    * - ``--no-fullscreen``
-     - do not force the fullscreen TUI, so a failing session's output survives
+     - display startup errors on the normal terminal screen
    * - ``--session-recover``
      - install ``cc-session-recover`` (auto-resume) into the project on start
    * - ``--net bridge``
-     - isolate the box's network (default is ``host`` — ``localhost`` = your host)
+     - isolate the box's network (the default host network shares the host's ``localhost``)
    * - ``-r/-w/-p/-n/-i``
      - extra ro/rw mount, project, container name, image override
 
 When a box does not start
 -------------------------
 
-A box that never gets going — docker exits 125–127, or the container dies within seconds — is
-launched again, up to three attempts, then sbclaude exits with the last code. A session that ran
-and then ended is never retried, whatever its exit code. Every attempt is logged to syslog with
-docker's own message and the ``docker run`` command behind it; read them with
-``journalctl -t sbclaude``. The terminal cannot be trusted here, because the fullscreen TUI
-erases its own screen on exit; ``--no-fullscreen`` keeps a failing session's output on the
-normal screen.
+If Docker exits with code 125, 126, or 127, or a container exits within seconds of launch,
+sbclaude makes up to three attempts in total and returns the last exit code. It does not retry a
+session that ran past the startup period. Read ``journalctl -t sbclaude`` for Docker's message and
+the ``docker run`` command for each attempt. Use ``--no-fullscreen`` to retain error output in the
+terminal after Claude Code exits.
 
-``--gpu`` probes for a GPU with ``nvidia-smi -L`` before asking Docker for one, retrying a few
-times because that probe is also what wakes a card the kernel has parked. If none answers, the
-box starts without ``--gpus all`` (the DRM render nodes are still passed): an unresolvable
-``nvidia.com/gpu=all`` is a warning to the daemon but death to the container.
+With ``--gpu``, sbclaude probes for an NVIDIA GPU with ``nvidia-smi -L``. It retries to allow a
+suspended card to become available. If the probe still fails, sbclaude omits ``--gpus all`` to
+avoid a container startup failure when Docker cannot resolve ``nvidia.com/gpu=all``. The box
+still receives the DRM render nodes.

@@ -4,53 +4,51 @@ Development tools
 ``webshot``
 -----------
 
-Inside the box, ``webshot`` drives a real GPU-accelerated Chromium (baked into the image, so no
-project needs its own browser download), screenshots it, and compares the result against a
-baseline. It is deliberately generic: it knows about browsers, waiting, settling, screenshots,
-and image comparison, and nothing about any particular application — per-project knowledge is
-supplied with ``--wait-fn``/``--eval``.
+``webshot`` uses the image's GPU-accelerated Chromium to capture screenshots and compare them
+with a baseline. Supply application-specific wait conditions and JavaScript with ``--wait-fn``
+and ``--eval``.
 
 .. code:: sh
 
-   webshot doctor                                          # report the renderer actually in use
+   webshot doctor                                          # Report the active renderer.
    webshot shot http://localhost:3000 --out out.png --wait '#app'
    webshot check http://localhost:3000 --baseline base.png
    webshot compare a.png b.png --diff d.png
 
-Exit codes: ``0`` ok, ``1`` regression, ``2`` software renderer (i.e. the GPU is not really
-being used), ``3`` missing baseline, ``64`` usage. Pair it with ``--gpu``, and with
-``--wayland`` when a headed window is wanted.
+``webshot`` returns ``0`` for success, ``1`` for a regression, ``2`` for a software renderer, ``3``
+for a missing baseline, and ``64`` for a usage error. Pass ``--gpu`` for hardware rendering. Add
+``--wayland`` to display a browser window.
 
 ``scaffold-noclip``
 -------------------
 
-Writes the project-side glue for a visual-regression workflow built on the ``webshot`` tool that
-ships in the image, into ``DIR`` (default: the current directory):
+The command creates a ``webshot`` visual regression suite in ``DIR`` (the current directory by
+default).
 
 .. code:: text
 
-   viewer-tests/nc.mjs        runner -- talks only to the app's own API, copied verbatim per project
-   viewer-tests/views.json    the only file you edit: which scene, and where the camera goes
-   viewer-tests/baselines/    approved output; effectively source, nothing can regenerate it
-   viewer-tests/out/          captures and diffs, rewritten every run
-   NEW_GAME.md                getting-started guide, including the non-obvious failure modes
+   viewer-tests/nc.mjs        Test runner copied into each project. It uses the app's API.
+   viewer-tests/views.json    Edit this file to select scenes and camera positions.
+   viewer-tests/baselines/    Reference images you have reviewed and approved.
+   viewer-tests/out/          Captures and visual diffs from the latest run.
+   NEW_GAME.md                Setup and troubleshooting guide.
 
 .. code:: sh
 
    sbclaude scaffold-noclip --scene MyGame/Level1   # substitute the scene id while writing
    sbclaude scaffold-noclip ~/dev/foo --force       # overwrite existing files
 
-Existing files are never overwritten without ``--force``: an edited ``views.json`` or a blessed
-baseline is judgement that cannot be regenerated.
+Use ``--force`` to overwrite existing scaffold files. Preserve any customised ``views.json`` and
+approved baselines you intend to reuse.
 
 RE toolchain (``--re``)
 -----------------------
 
-Mounted from the host (your exact versions): **Ghidra** (``analyzeHeadless``, ``ghidraRun``),
-**Android SDK** (``adb``, ``emulator``, ``sdkmanager``, ``avdmanager``), **jadx**, **apktool**,
+The box mounts your host versions of **Ghidra** (``analyzeHeadless``, ``ghidraRun``), the
+**Android SDK** (``adb``, ``emulator``, ``sdkmanager``, ``avdmanager``), **jadx**, and **apktool**,
 plus ``~/.android`` (adb keys + AVDs) and ``/dev/kvm`` for emulator acceleration.
 
-Installed in the image: **Temurin JDK 21** (Ghidra 12 needs it), **build-essential** + binutils,
+The image includes **Temurin JDK 21** (required by Ghidra 12), **build-essential**, binutils,
 **frida** + frida-tools (pinned to the host version), **mitmproxy**, **dex2jar**,
 **baksmali/smali**, CLI **audio tools** (ffmpeg, sox, flac, vorbis-tools, opus-tools, lame,
 mpg123, wavpack, shntool, plus **vgmstream-cli** for game audio), CLI **image tools**
@@ -60,51 +58,51 @@ mpg123, wavpack, shntool, plus **vgmstream-cli** for game audio), CLI **image to
 .. code:: sh
 
    sbclaude run --re --x11 -p ~/dev/some-apk-re
-   #   inside: jadx -d work/jadx-out base/classes*.dex
+   # Run the following commands in the box.
+   #           jadx -d work/jadx-out base/classes*.dex
    #           apktool d base -o work/axml-decoded
    #           analyzeHeadless ~/dev/x-re proj -import lib/arm64-v8a/foo.so
    #           adb devices ; emulator -avd ford-x86_64-api35 -writable-system &
    #           frida -U -f com.x.y -l hook.js
 
-``--x11`` mounts ``/tmp/.X11-unix`` + your session xauth cookie and sets ``DISPLAY``/
-``XAUTHORITY``. Java/Swing (Ghidra) renders through XWayland (``:0``). If a GUI fails with a
-cookie error, run on the host: ``xhost +SI:localuser:$USER``.
+``--x11`` mounts ``/tmp/.X11-unix`` and your session's xauth cookie, then sets ``DISPLAY`` and
+``XAUTHORITY``. Ghidra's Java Swing interface renders through XWayland (``:0``). For a cookie
+error, run ``xhost +SI:localuser:$USER`` on the host.
 
-``--wayland`` is the better option when the app speaks Wayland: it forwards the compositor
-socket alone, and a Wayland client cannot read other windows or inject input into them, whereas
-an X11 cookie grants exactly that over the whole session. The socket is re-homed under the box's
-own ``/run/user/<uid>`` and ``WAYLAND_DISPLAY``/``XDG_RUNTIME_DIR`` are set to match.
+For Wayland applications, ``--wayland`` forwards only the compositor socket. The box can display
+its windows on the host but cannot read other windows or inject input into them. An X11 cookie
+permits both across the session. sbclaude mounts the Wayland socket under ``/run/user/<uid>`` in
+the box and sets ``WAYLAND_DISPLAY`` and ``XDG_RUNTIME_DIR`` to match.
 
-``--desktop`` exposes the host desktop session itself to the agent. The agent can then see and
-control the session. It forwards the Wayland socket, the D-Bus session bus, and the PipeWire
-sockets together, and the ScreenCast and RemoteDesktop portals provide capture and input over
-those sockets. The image ships a ``host-desktop`` helper driving those portals:
-``host-desktop check`` verifies the forwarding, ``host-desktop shot screen.png`` captures the
-desktop, ``host-desktop click X Y`` presses a pointer button, and ``host-desktop serve`` retains
-one approved session open behind a loopback HTTP API for repeated work. Each fresh session shows
-one approval dialog on the host. Approve the dialog there and the command proceeds. On KDE
-Plasma the approval can persist. ``--desktop`` is the widest desktop grant sbclaude offers,
-since an approved session injects input across the whole host session. Prefer a dedicated host
-user for unattended sessions. Without ``--desktop``, ``--wayland`` only shows the box's own
-windows on the host. It never exposes host windows to the box.
+Use ``--desktop`` when the agent needs to capture the host desktop or send input to it. The box
+receives the Wayland socket, the D-Bus session bus, and PipeWire sockets. The ``host-desktop``
+helper uses the ScreenCast and RemoteDesktop portals:
 
-``--gpu`` uses the NVIDIA container runtime when it is present and also passes through the DRM
-render nodes (``/dev/dri/renderD*``), so Mesa on AMD/Intel and Vulkan/VA-API work too. The
-entrypoint re-adds the device groups Docker granted, and synthesises the glvnd/Vulkan/GBM
-manifests the NVIDIA toolkit does not install, so GL, EGL, and Vulkan clients get the real
-driver instead of a software fallback.
+- ``host-desktop check`` verifies the forwarding.
+- ``host-desktop shot screen.png`` captures the desktop.
+- ``host-desktop click X Y`` presses a pointer button.
+- ``host-desktop serve`` reuses one approved session through a loopback HTTP API.
 
-``--ios`` targets an **iOS** device attached to the host. The host runs ``usbmuxd`` (it owns the
-USB device), and frida's usbmux backend reaches the device through that daemon's socket — so
-instead of claiming raw USB (which would clash with the host ``usbmuxd``), ``--ios`` bind-mounts
-``/var/run/usbmuxd`` plus the host's ``/var/lib/lockdown`` pairing records. Combine with
-``--re`` so frida is present:
+Approve each new session in the host dialog. KDE Plasma can remember the approval. An approved
+session can send input across the entire host desktop. Use a dedicated host account for
+unattended sessions.
+
+``--gpu`` uses the NVIDIA container runtime when available. It also forwards DRM render nodes
+(``/dev/dri/renderD*``) for Mesa on AMD and Intel hardware, Vulkan, and VA-API. The entrypoint
+restores the device group memberships granted by Docker and creates the glvnd, Vulkan, and
+GBM manifests omitted by the NVIDIA toolkit. GL, EGL, and Vulkan clients can then use the
+hardware driver.
+
+For an iOS device connected by USB, ``--ios`` mounts the host's ``/var/run/usbmuxd`` socket and
+``/var/lib/lockdown`` pairing records. Frida connects through the host daemon without taking
+exclusive access to the USB device. Combine ``--ios`` with ``--re`` to use Frida.
 
 .. code:: sh
 
    sbclaude run --re --ios -p ~/dev/some-ios-re
-   #   inside: frida-ls-devices            # the host's device shows up over usbmux
+   # Run the following commands in the box.
+   #           frida-ls-devices            # List the host's paired devices.
    #           frida -U -f com.x.y -l hook.js
 
-The host needs ``usbmuxd`` running and the device already paired (trusted). If frida sees no
-device, confirm ``idevice_id -l`` works on the host first.
+Start ``usbmuxd`` and pair the device on the host first. If Frida cannot find the device, check
+whether ``idevice_id -l`` lists it on the host.

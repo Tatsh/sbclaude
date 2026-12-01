@@ -1,29 +1,28 @@
 Configuration
 =============
 
-All options live under a ``[tool.sbclaude]`` table. They are read from the global file at
-``~/.config/sbclaude/config.toml`` (path from ``platformdirs``), overlaid with the selected
-profile from ``~/.config/sbclaude/profiles/``, and, for ``run``, overlaid with the target
-project's ``pyproject.toml`` ``[tool.sbclaude]`` table — project values win, so a repo can pin
-its own defaults. All keys optional:
+Put global options under ``[tool.sbclaude]`` in ``~/.config/sbclaude/config.toml`` (the path comes
+from ``platformdirs``). A selected profile in ``~/.config/sbclaude/profiles/`` overrides the global
+settings. For ``run``, the project's ``[tool.sbclaude]`` table in ``pyproject.toml`` takes
+precedence. All keys are optional.
 
 .. code:: toml
 
    [tool.sbclaude]
    desktop = true  # forward the host desktop session for portal capture and input
    gpg = true  # mount the GnuPG home + agent for signing
-   keyring = true  # forward the D-Bus session bus to reach the host keyring
+   keyring = true  # forward the D-Bus session bus for access to the host keyring
    network = 'host'  # default; "bridge" to isolate the box's network
    re = true  # enable the Ghidra + Android mounts together
    ssh = true  # mount ~/.ssh read-only + forward the ssh-agent for SSH git remotes
-   sudo = true  # passwordless sudo in the box (drops no-new-privileges)
+   sudo = true  # passwordless sudo in the box (disables no-new-privileges)
    wayland = true  # forward the Wayland socket for GUI apps
    x11 = true  # forward X11 for GUI apps
    # image = "custom:latest"         # force a different image
    # debian_mirror = "http://ftp.us.debian.org/debian" # apt mirror for image builds
    # memory = "8g"                   # override the auto host-RAM cap ("0" disables)
    # cpus = "4"                      # cap CPUs (uncapped by default)
-   # recover = true                  # install cc-session-recover in every project (default: off)
+   # recover = true                  # install cc-session-recover in every project (off by default)
    # modify = false                  # never write into the project directory (same as --no-modify)
    # venv_dir = "/venv-cache"        # store the virtualenv on a volume mounted with docker_args
    # claude_binary = "~/bin/claude"  # mount this claude build rather than the first one on PATH
@@ -36,21 +35,20 @@ its own defaults. All keys optional:
    keyring_keys = ['GH_TOKEN=gh:github.com']  # copy only these host secrets in, as env vars
    pass_env = ['AWS_REGION']  # forward host vars (AWS_PROFILE is default)
    ro = ['~/dev*', '~/ghidra_scripts', '~/Downloads']  # read-only mounts (globs + ~ ok)
-   rw = []  # the project dir is always rw automatically
+   rw = []  # the project directory is writable by default
 
    [tool.sbclaude.env]  # inject fixed vars (e.g. Amazon Bedrock)
    CLAUDE_CODE_USE_BEDROCK = '1'
 
-The toggle keys ``re``, ``ghidra``, ``android``, ``docker``, ``gentoo``, ``gpu``, ``usb``,
-``ios``, ``keyring``, ``wayland``, ``desktop``, ``x11``, ``ssh``, ``gpg``, and ``sudo`` mirror
-the matching ``run`` flags and default to ``false``; setting a key is the same as always passing
-the matching flag.
+The keys ``re``, ``ghidra``, ``android``, ``docker``, ``gentoo``, ``gpu``, ``usb``, ``ios``,
+``keyring``, ``wayland``, ``desktop``, ``x11``, ``ssh``, ``gpg``, and ``sudo`` default to ``false``.
+Set a key to ``true`` to apply the corresponding ``run`` flag by default.
 
 Profiles
 --------
 
-Named profiles live beside the global config in ``~/.config/sbclaude/profiles/<name>.toml`` and
-store any key from ``[tool.sbclaude]``, under a ``[tool.sbclaude.profile]`` table:
+Store each profile in ``~/.config/sbclaude/profiles/<name>.toml``. Its ``[tool.sbclaude.profile]``
+table accepts the same keys as ``[tool.sbclaude]``.
 
 .. code:: toml
 
@@ -61,82 +59,68 @@ store any key from ``[tool.sbclaude]``, under a ``[tool.sbclaude.profile]`` tabl
    [tool.sbclaude.profile.env]
    ENV_VAR = 'some value'
 
-Select one with ``sbclaude run --profile <name>`` (``build`` accepts the flag as well), or set
-``default_profile = "<name>"`` in the global config to apply a profile when ``--profile`` is
-absent. An explicit ``--profile`` wins over ``default_profile``. Profile values override the
-global config, and the project ``pyproject.toml`` overrides both; the ``[env]`` tables merge key
-by key at each step.
+Select a profile with ``--profile <name>`` on ``run`` or ``build``. To select a default when the
+flag is absent, set ``default_profile = "<name>"`` in the global config. At each level of
+precedence, sbclaude merges the ``[env]`` tables one variable at a time.
 
 Secrets
 -------
 
-Prefer ``keyring_keys`` when the applications in the box take their secrets from environment
-variables. Each entry is ``NAME=SERVICE``, where NAME is the variable and SERVICE is the keyring
-``service`` attribute, so ``GH_TOKEN=gh:github.com`` presents the stored ``gh`` token as
-``GH_TOKEN`` and ``GITLAB_TOKEN=glab:gitlab.com`` does the same for ``glab``. Both CLIs store
-under their own name and a host, so a self-managed instance takes that host instead, as in
-``glab:gitlab.example.com``. Only the named secrets are read, and no bus is forwarded. Reading
-uses ``secret-tool``, from libsecret, on the host. The value is passed by name rather than by
-value, so it does not appear in the argv of a process other users can list, though
-``docker inspect`` shows it as it does every environment variable.
+Use ``keyring_keys`` when an application reads secrets from environment variables. Each entry has
+the form ``NAME=SERVICE``. For example, ``GH_TOKEN=gh:github.com`` exports the GitHub CLI token as
+``GH_TOKEN``, and ``GITLAB_TOKEN=glab:gitlab.com`` exports the GitLab CLI token as ``GITLAB_TOKEN``.
+For a self-managed instance, use its hostname in the keyring service attribute, for example
+``glab:gitlab.example.com``.
 
-Use ``keyring = true`` when an application cannot take its secret from the environment and
-insists on the Secret Service. That forwards the whole D-Bus session bus, which grants every
-entry in the login keyring rather than the ones you named, along with the other services on that
-bus.
+sbclaude reads only the selected secrets with libsecret's ``secret-tool`` on the host. Docker
+receives the variable names as command-line arguments and the values through the environment.
+The values are visible in ``docker inspect`` but do not appear in the process argument list.
+
+Use ``keyring = true`` when an application requires Secret Service. The box receives the whole
+D-Bus session bus, including access to all entries in the login keyring and other bus services.
 
 Debian mirror
 -------------
 
 When ``deb.debian.org`` is slow, point image builds at a faster archive mirror with
 ``debian_mirror`` (or ``--debian-mirror`` on ``build``/``run``). Only the image's main archive
-URI is rewritten; ``debian-security`` keeps pointing at ``deb.debian.org``.
+URI changes. ``debian-security`` still uses ``deb.debian.org``.
 
 Mounts and environment variables
 --------------------------------
 
-``ro``/``rw`` accept **globs** (``~/dev*`` → every matching dir) and ``~``; non-matching or
-missing paths are dropped. Every path is mounted at its real absolute path, so a host path you
-paste into a prompt resolves inside the box. The project (cwd or ``-p``) is always read-write
-and overlays any read-only parent (e.g. ``~/dev`` ro + ``~/dev/proj`` rw → ``proj`` is
-writable).
+``ro`` and ``rw`` accept globs such as ``~/dev*`` and expand ``~``. sbclaude skips missing paths and
+unmatched patterns. Each mount uses its absolute host path inside the box. The project (the
+current directory or ``-p``) is writable even when its parent is mounted read-only. For example,
+mounting ``~/dev`` read-only still permits writes in the project ``~/dev/proj``.
 
-**Environment variables** — inject with the ``[tool.sbclaude.env]`` table, forward host values
-by name with ``pass_env``, or per-run with ``-e KEY=VALUE`` (precedence: managed defaults <
-``[tool.sbclaude.env]`` < ``pass_env`` < ``-e``). ``AWS_PROFILE`` is forwarded by default. This
-is how you point the box at a different backend such as **Amazon Bedrock**
-(``CLAUDE_CODE_USE_BEDROCK=1`` + your ``AWS_*`` vars; mount ``~/.aws`` via ``ro`` if you use
-profiles).
+Environment values take precedence in this order, from lowest to highest: managed defaults,
+the ``[tool.sbclaude.env]`` table, host variables specified in ``pass_env``, and ``-e KEY=VALUE``.
+sbclaude forwards ``AWS_PROFILE`` by default. For Amazon Bedrock, set ``CLAUDE_CODE_USE_BEDROCK=1``,
+forward your ``AWS_*`` variables, and mount ``~/.aws`` with ``ro`` if you use profiles.
 
 Python virtual environments
 ---------------------------
 
-By default the box sets ``UV_PROJECT_ENVIRONMENT`` to ``.sbclaude-venv``, so
-``uv sync``/``uv run`` build the virtualenv there instead of writing ``.venv`` into your
-bind-mounted project. A host-built ``.venv`` hard-codes the host interpreter path and would not
-resolve in the box anyway, so the two are kept apart; the host's ``.venv`` is additionally
-re-mounted read-only so nothing in the box can corrupt it. Beside the project rather than inside
-the container because the container is ``--rm``, so a virtualenv in it would be rebuilt from
-nothing every run. ``/.sbclaude-venv/`` is appended to the project's ``.gitignore`` (once, and
-only when it is not already there) so it stays out of ``git status``. Override the path with
-``venv_dir`` (below) or by setting your own ``UV_PROJECT_ENVIRONMENT`` (via ``[env]`` or
-``-e``), or disable the behaviour entirely with ``manage_uv_env = false``.
+For Python projects, sbclaude sets ``UV_PROJECT_ENVIRONMENT`` to ``.sbclaude-venv`` by default.
+``uv sync`` and ``uv run`` use that directory on the project mount across runs. A host-built
+``.venv`` can reference an interpreter path that does not exist inside the box. sbclaude mounts the
+host ``.venv`` read-only and adds ``/.sbclaude-venv/`` to the project's ``.gitignore`` if absent.
 
-None of it happens unless the project **is** a Python one: a ``pyproject.toml``, ``setup.py``,
-``setup.cfg``, ``requirements.txt``, or ``Pipfile`` at the top, or a ``.py`` file anywhere below
-it (ignoring dotted directories, ``node_modules``, ``vendor``, and ``target``). A project with
-no Python in it gets no ``.sbclaude-venv``, no ``.gitignore`` line, and no virtualenv variables
-at all.
+sbclaude recognises a Python project by a top-level ``pyproject.toml``, ``setup.py``, ``setup.cfg``,
+``requirements.txt``, or ``Pipfile``, or by a ``.py`` file in the project tree. The search skips dot
+directories, ``node_modules``, ``vendor``, and ``target``. Other projects omit the virtual
+environment, its environment variables, and its ignore entry.
 
-There is no clean equivalent for Node — ``node_modules`` is fixed to the package root by Node's
-resolver (only Yarn Berry's ``YARN_NODE_LINKER=pnp`` removes it, at the cost of changing module
-resolution), and ``node_modules`` built on the box's Linux is usually reusable on a Linux host
-anyway, so it is left untouched.
+Override the environment path with ``venv_dir`` or set ``UV_PROJECT_ENVIRONMENT`` via ``[env]`` or
+``-e``. To disable automatic environment management, set ``manage_uv_env = false``.
 
-**A virtualenv that outlives the box** — ``--venv-dir DIR`` (config key ``venv_dir``) puts the
-box's virtualenv in ``DIR`` instead of beside the project. Combined with a volume in
-``docker_args``, the environment survives the box without anything being written into the
-project:
+Node normally resolves dependencies in ``node_modules`` at the package root. Yarn Berry's
+``YARN_NODE_LINKER=pnp`` changes how modules resolve. sbclaude does not relocate ``node_modules``.
+A Linux host can usually reuse dependencies installed in the box.
+
+To store the environment outside the checkout, pass ``--venv-dir DIR`` or set ``venv_dir``. Mount
+a Docker volume at that path to reuse it after the container is removed.
 
 .. code:: toml
 
@@ -144,42 +128,37 @@ project:
    docker_args = ['-v', 'sbclaude-venv-cache:/venv-cache']
    venv_dir = '/venv-cache'
 
-``DIR`` gets one subdirectory per project, named after it with a digest of its absolute path
-appended (``/venv-cache/sbclaude-venv-foo-1a2b3c``), so a single volume serves every project and
-``~/dev/foo`` and ``~/work/foo`` do not end up sharing an environment. The directory is created
-and handed to your user by the entrypoint, which is what makes a fresh (root-owned) named volume
-usable. ``venv_dir`` applies even with ``manage_uv_env = false`` — naming a directory is asking
-for the environment to be managed — but not to a project with no Python in it.
+Each project gets a separate subdirectory under ``DIR``. Its name combines the project name with
+a digest of its absolute path, for example ``/venv-cache/sbclaude-venv-foo-1a2b3c``. Projects at
+``~/dev/foo`` and ``~/work/foo`` can share the volume while using separate environments. The
+entrypoint creates the directory and grants your user access on a new volume. Setting ``venv_dir``
+enables environment management even with ``manage_uv_env = false``. It applies only to Python
+projects.
 
-**Leaving the project untouched** — ``--no-modify`` (or ``modify = false``) stops sbclaude
-itself writing anything into the directory it was launched from. Three things are suppressed:
+Use ``--no-modify`` or ``modify = false`` to prevent sbclaude from writing to the checkout at
+startup:
 
-- the ``/.sbclaude-venv/`` line is not appended to ``.gitignore``;
-- ``UV_PROJECT_ENVIRONMENT`` points inside the container instead of beside the project, so
-  neither sbclaude nor a later ``uv sync`` creates a virtualenv there. That path is under
-  ``/tmp`` and dies with the box, unless ``venv_dir`` names somewhere that persists;
-- the start-up ``uv sync`` is skipped (it refreshes ``uv.lock``), as is the
-  ``cc-session-recover`` install, which writes into ``.claude/`` and ``HANDOFF.md``. Asking for
-  both ``--session-recover`` and ``--no-modify`` prints a note and leaves recovery off.
+- sbclaude skips the ``.gitignore`` edit.
+- ``UV_PROJECT_ENVIRONMENT`` points under ``/tmp`` in the container unless ``venv_dir`` specifies a
+  persistent location. A later ``uv sync`` uses that path. Docker removes the temporary environment
+  with the container.
+- sbclaude skips the startup ``uv sync`` that can refresh ``uv.lock``. It also skips installation of
+  ``cc-session-recover``, including writes to ``.claude/`` and ``HANDOFF.md``. With both
+  ``--session-recover`` and ``--no-modify``, sbclaude prints a note and disables recovery.
 
-This constrains **sbclaude**, not Claude: the project is still bind-mounted read-write and the
-agent can edit it exactly as before.
+The project mount remains writable by the agent.
 
 Claude executable and settings
 ------------------------------
 
-By default, sbclaude mounts the first ``claude`` on ``PATH``. ``--claude-binary PATH`` (config
-key ``claude_binary``) names one instead, which is how you pin a session to a particular build
-rather than to whatever ``PATH`` reaches first. It must be an executable file — that is checked
-up front, because ``docker`` would otherwise bind-mount a missing path as an empty directory and
-fail much later with nothing pointing back at the setting. Like every other mount, it has to
-exist on the machine the daemon runs on.
+By default, sbclaude mounts the first ``claude`` executable on ``PATH``. Use
+``--claude-binary PATH`` or set ``claude_binary`` to select a specific build. The file must exist on
+the Docker daemon's host. sbclaude checks that the path points to an executable before Docker can
+mount a missing path as an empty directory.
 
-Unlike every other key, ``claude_binary`` is read from the **global** config only: a project's
-``pyproject.toml`` cannot set it. It names what the box executes as claude, with your
-``~/.claude`` credentials mounted, so letting a cloned repository choose it would be arbitrary
-code execution on behalf of whoever cloned it.
+Set ``claude_binary`` in the global config. sbclaude ignores the key in a project's
+``pyproject.toml`` to prevent a cloned repository from choosing the program that runs with your
+``~/.claude`` credentials.
 
-**Alternate config dir** — if ``CLAUDE_CONFIG_DIR`` is set on the host, sbclaude mounts that
-directory (its ``.claude.json``, ``settings.json``, history) and points claude at it inside the
-box instead of ``~/.claude``.
+If the host sets ``CLAUDE_CONFIG_DIR``, sbclaude mounts the specified directory, including
+``.claude.json``, ``settings.json``, and history. Claude Code uses it in place of ``~/.claude``.
