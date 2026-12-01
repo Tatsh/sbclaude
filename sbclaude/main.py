@@ -58,7 +58,7 @@ def _split_keys(text: str) -> list[str]:
 
 
 @click.group(invoke_without_command=True, context_settings={'help_option_names': ('-h', '--help')})
-@click.option('-r',
+@click.option('-m',
               '--remote',
               'use_remote',
               is_flag=True,
@@ -102,7 +102,8 @@ def main(ctx: click.Context, *, use_remote: bool) -> None:
               'config. Default: the default_profile key.')
 @click.option('-w', '--rw', 'rw_extra', multiple=True, help='Extra read-write mount.')
 @click.option('-r', '--ro', 'ro_extra', multiple=True, help='Extra read-only mount.')
-@click.option('--remote',
+@click.option('-m',
+              '--remote',
               'use_remote',
               is_flag=True,
               help='Open Codex on the paired host with this box as the execution environment.')

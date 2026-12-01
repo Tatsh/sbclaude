@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from shutil import which
-from tempfile import NamedTemporaryFile, gettempdir
+from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir
+from threading import Thread
 from typing import Any
 import hashlib
 import json
@@ -18,9 +19,9 @@ import sys
 import time
 
 from platformdirs import user_config_path
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.sync.client import ClientConnection, unix_connect
-import click
+from websockets.sync.server import ServerConnection, unix_serve
 
 __all__ = ('RemoteError', 'control_socket', 'install_service', 'launch')
 
@@ -172,8 +173,8 @@ def _executor_port(docker: str, container: str) -> int:
     raise RemoteError(msg)
 
 
-def _start_thread(client: ClientConnection, cid: str, endpoint: str, token: str, project: Path,
-                  message: str) -> str:
+def _start_thread(client: ClientConnection, cid: str, endpoint: str, token: str,
+                  project: Path) -> str:
     environment = cid[:32]
     _request(client,
              'environment/add',
@@ -187,13 +188,11 @@ def _start_thread(client: ClientConnection, cid: str, endpoint: str, token: str,
     if [item['environmentId'] for item in thread.get('environments') or []] != [environment]:
         msg = 'Codex did not select the box for this thread.'
         raise RemoteError(msg)
-    thread_id = str(thread['id'])
-    _request(client, 'turn/start', threadId=thread_id, input=[{'type': 'text', 'text': message}])
-    return thread_id
+    return str(thread['id'])
 
 
-def _start_box(client: ClientConnection, argv: list[str], project: Path, network: str,
-               message: str) -> str:
+def _start_box(client: ClientConnection, argv: list[str], project: Path, network: str, name: str,
+               message: str | None) -> tuple[str, str]:
     _initialize(client)
     token = secrets.token_urlsafe(32)
     digest = hashlib.sha256(token.encode()).hexdigest()
@@ -212,9 +211,20 @@ def _start_box(client: ClientConnection, argv: list[str], project: Path, network
         if not host_net:
             binding = sp.check_output([docker, 'port', cid, '8765/tcp'], text=True)
             port = int(binding.strip().removeprefix('127.0.0.1:'))
-        thread_id = _start_thread(client, cid, f'ws://127.0.0.1:{port}', token, project, message)
+        thread_id = _start_thread(client, cid, f'ws://127.0.0.1:{port}', token, project)
+        if message is None:
+            # Codex persists an empty thread when it receives a name, before the first turn.
+            _request(client, 'thread/name/set', threadId=thread_id, name=name)
+        else:
+            _request(client,
+                     'turn/start',
+                     threadId=thread_id,
+                     input=[{
+                         'type': 'text',
+                         'text': message
+                     }])
         rollback.pop_all()
-    return thread_id
+    return thread_id, cid[:32]
 
 
 def _await_history(client: ClientConnection, thread_id: str) -> None:
@@ -230,6 +240,54 @@ def _await_history(client: ClientConnection, thread_id: str) -> None:
             time.sleep(0.1)
         else:
             return
+
+
+def _send_to_terminal(host: ClientConnection, terminal: ServerConnection) -> None:
+    try:
+        with suppress(ConnectionClosed):
+            for packet in host:
+                terminal.send(packet)
+    finally:
+        terminal.close()
+
+
+def _open_terminal(socket: Path, thread_id: str, environment: str, project: Path) -> int:
+    def connect(terminal: ServerConnection) -> None:
+        with unix_connect(str(socket), max_size=None) as host, suppress(ConnectionClosed):
+            reader = Thread(target=_send_to_terminal, args=(host, terminal))
+            reader.start()
+            try:
+                for packet in terminal:
+                    request = json.loads(packet)
+                    params = request.get('params') or {}
+                    # The TUI includes cwd on every turn. Codex uses the host executor when
+                    # cwd is supplied without an explicit environment.
+                    if (request.get('method') in {'turn/start', 'thread/settings/update'}
+                            and params.get('threadId') == thread_id):
+                        params['environments'] = [{
+                            'environmentId': environment,
+                            'cwd': str(project)
+                        }]
+                        host.send(json.dumps(request))
+                    else:
+                        host.send(packet)
+            finally:
+                host.close()
+                reader.join()
+
+    # Both Codex control socket layouts fit under this root even when TMPDIR is too long.
+    with TemporaryDirectory(prefix='sb-', dir=socket.parent.parent) as directory:
+        address = Path(directory) / 'tui'
+        with unix_serve(connect, str(address), max_size=None) as relay:
+            worker = Thread(target=relay.serve_forever)
+            worker.start()
+            try:
+                return sp.run(
+                    [_binary('codex'), '--remote', f'unix://{address}', 'resume', thread_id],
+                    check=False).returncode
+            finally:
+                relay.shutdown()
+                worker.join()
 
 
 def launch(socket: Path, argv: list[str], project: Path, name: str, network: str,
@@ -253,8 +311,7 @@ def launch(socket: Path, argv: list[str], project: Path, name: str, network: str
     network : str
         Docker network for the executor.
     prompt : tuple[str, ...]
-        First message. An interactive launch prompts for it when omitted.
-        A non-interactive launch requires it.
+        Optional first message. A non-interactive launch requires it.
 
     Returns
     -------
@@ -273,21 +330,23 @@ def launch(socket: Path, argv: list[str], project: Path, name: str, network: str
     if not prompt and not terminal:
         msg = 'Supply a first message after -- when running without a terminal.'
         raise RemoteError(msg)
-    # Codex creates the history needed by resume when the first turn starts.
-    message = prompt[0] if prompt else click.prompt('First message', type=str)
-    if not message.strip():
+    message = prompt[0] if prompt else None
+    if message is not None and not message.strip():
         msg = 'The first message must include text.'
         raise RemoteError(msg)
     stop = shlex.join(['sbclaude', 'stop', '-n', name])
     try:
         with unix_connect(str(socket)) as client:
-            thread_id = _start_box(client, argv, project, network, message)
+            thread_id, environment = _start_box(client, argv, project, network, name, message)
             sys.stderr.write(f'Codex thread {thread_id}. Stop the box with {stop}.\n')
             if terminal:
                 _await_history(client, thread_id)
     except (OSError, ValueError, KeyError, WebSocketException, sp.SubprocessError) as e:
         raise RemoteError(str(e)) from e
     if terminal:
-        return sp.run([_binary('codex'), '--remote', f'unix://{socket}', 'resume', thread_id],
-                      check=False).returncode
+        try:
+            return _open_terminal(socket, thread_id, environment, project)
+        except OSError as e:
+            msg = f'Could not open the Codex terminal: {e}'
+            raise RemoteError(msg) from e
     return 0
