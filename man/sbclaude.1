@@ -27,7 +27,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "SBCLAUDE" "1" "Oct 27, 2026" "0.3.0" "sbclaude"
+.TH "SBCLAUDE" "1" "Dec 01, 2026" "0.3.0" "sbclaude"
 .SH NAME
 sbclaude \- sbclaude v0.3.0
 .sp
@@ -52,6 +52,11 @@ sbclaude [OPTIONS] [COMMAND] [ARGS]...
 .UNINDENT
 .sp
 Options
+.INDENT 0.0
+.TP
+.B \-r, \-\-remote
+Launch Codex using the running remote\-control service.
+.UNINDENT
 .INDENT 0.0
 .TP
 .B \-\-version
@@ -131,6 +136,19 @@ sbclaude ls [OPTIONS]
 .EE
 .UNINDENT
 .UNINDENT
+.SS remote\-service
+.sp
+Install, enable, and start the Codex remote\-control systemd user service.
+.sp
+Usage
+.INDENT 0.0
+.INDENT 3.5
+.sp
+.EX
+sbclaude remote\-service [OPTIONS]
+.EE
+.UNINDENT
+.UNINDENT
 .SS reset
 .sp
 Discard a project\(aqs saved Gentoo box. The next box starts from the image.
@@ -190,6 +208,11 @@ Extra read\-write mount.
 .TP
 .B \-r, \-\-ro <ro_extra>
 Extra read\-only mount.
+.UNINDENT
+.INDENT 0.0
+.TP
+.B \-\-remote
+Open Codex on the paired host with this box as the execution environment.
 .UNINDENT
 .INDENT 0.0
 .TP

@@ -36,6 +36,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `--dangerously-bypass-approvals-and-sandbox` and with its update check off. `~/.codex` (or
   the host `CODEX_HOME`) is mounted read-write. A Codex box runs `sbclaude:codex`
   (`sbclaude-gentoo:codex` under `--gentoo`).
+- `sbclaude -r` and `sbclaude run --remote` open a Codex chat on the host with a detached box as
+  its executor. Pair the host once to access chats from multiple boxes in the ChatGPT mobile app.
+  The `sbclaude remote-service` command installs, enables, and starts the systemd user service.
 - `--docker` (config key `docker`) forwards the host Docker daemon socket into the box, and the
   image now ships the Docker CLI with the buildx and compose plugins. The socket is taken from a
   `unix://` `DOCKER_HOST` or `/var/run/docker.sock`. Control of the daemon is root on the host

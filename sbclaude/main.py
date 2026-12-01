@@ -11,7 +11,7 @@ from bascom import setup_logging
 import click
 import docker.errors
 
-from . import container
+from . import container, remote
 from .config import Config, config_path, expand_paths, load_config
 from .scaffold import scaffold
 
@@ -58,9 +58,14 @@ def _split_keys(text: str) -> list[str]:
 
 
 @click.group(invoke_without_command=True, context_settings={'help_option_names': ('-h', '--help')})
+@click.option('-r',
+              '--remote',
+              'use_remote',
+              is_flag=True,
+              help='Launch Codex using the running remote-control service.')
 @click.version_option()
 @click.pass_context
-def main(ctx: click.Context) -> None:
+def main(ctx: click.Context, *, use_remote: bool) -> None:
     """
     Run Claude Code in a throwaway Docker container (no sandbox, no prompts).
 
@@ -75,7 +80,16 @@ def main(ctx: click.Context) -> None:
             raise click.ClickException(UNSUPPORTED_PLATFORM)
         click.echo(UNSUPPORTED_PLATFORM_WARNING, err=True)
     if ctx.invoked_subcommand is None:
-        ctx.invoke(run)
+        ctx.invoke(run, use_remote=use_remote)
+    elif use_remote:
+        if ctx.invoked_subcommand != 'run':
+            msg = '--remote applies only to run.'
+            raise click.UsageError(msg)
+        ctx.default_map = {
+            **(ctx.default_map or {}), 'run': {
+                **(ctx.default_map or {}).get('run', {}), 'use_remote': True
+            }
+        }
 
 
 @main.command(context_settings={'ignore_unknown_options': True})
@@ -88,6 +102,10 @@ def main(ctx: click.Context) -> None:
               'config. Default: the default_profile key.')
 @click.option('-w', '--rw', 'rw_extra', multiple=True, help='Extra read-write mount.')
 @click.option('-r', '--ro', 'ro_extra', multiple=True, help='Extra read-only mount.')
+@click.option('--remote',
+              'use_remote',
+              is_flag=True,
+              help='Open Codex on the paired host with this box as the execution environment.')
 @click.option('-n', '--name', help='Container name (default: sbclaude-<project>).')
 @click.option('-i', '--image', help='Image override.')
 @click.option('-a',
@@ -217,6 +235,7 @@ def run(
     claude_args: tuple[str, ...],
     *,
     use_re: bool,
+    use_remote: bool,
     use_gentoo: bool,
     use_ghidra: bool,
     use_gpu: bool,
@@ -263,7 +282,9 @@ def run(
     use_sudo = use_sudo or cfg.sudo or use_gentoo
     modify = cfg.modify and not no_modify
     session_recover = session_recover or cfg.recover
-    agent = _agent(agent or cfg.agent)
+    if use_remote:
+        _validate_remote(agent, claude_args)
+    agent = _agent('codex' if use_remote else agent or cfg.agent)
     if session_recover and agent != 'claude':
         click.echo(
             'sbclaude: session recovery installs Claude Code hooks and is skipped for '
@@ -279,6 +300,7 @@ def run(
     spec = container.RunSpec(project=proj,
                              name=name or container.unique_name(proj),
                              agent=agent,
+                             remote=use_remote,
                              claude_binary=claude_binary or cfg.claude_binary,
                              network=network or cfg.network,
                              image=image or cfg.image,
@@ -315,8 +337,28 @@ def run(
                              claude_args=claude_args)
     try:
         raise SystemExit(container.run(spec))
-    except (FileNotFoundError, docker.errors.BuildError) as e:
+    except (FileNotFoundError, docker.errors.BuildError, remote.RemoteError) as e:
         raise click.ClickException(str(e)) from e
+
+
+@main.command()
+def remote_service() -> None:
+    # ruff: ignore[docstring-missing-exception]
+    """Install, enable, and start the Codex remote-control systemd user service."""
+    try:
+        remote.install_service()
+    except (OSError, remote.RemoteError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo('Remote service started. For a new phone, run codex remote-control pair.')
+
+
+def _validate_remote(agent: str | None, args: tuple[str, ...]) -> None:
+    if agent not in {None, 'codex'}:
+        msg = '--remote requires Codex.'
+        raise click.UsageError(msg)
+    if len(args) > 1:
+        msg = 'Pass the optional first message as one quoted argument.'
+        raise click.UsageError(msg)
 
 
 def _agent(value: str) -> Agent:

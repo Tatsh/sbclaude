@@ -485,6 +485,31 @@ For Codex, `~/.claude` is not mounted, `settings.json` is not patched, `--no-ful
 effect, and `--session-recover` is ignored with a note. The box runs `sbclaude:codex`, an image
 without Claude Code's managed settings or cc-session-recover.
 
+### Codex on your phone
+
+Launch a remote box from your project directory on the paired host.
+
+```sh
+sbclaude -r
+```
+
+For a new host, sign in to Codex, run `sbclaude remote-service` to install and start the systemd
+user service, and run `codex remote-control pair` to pair your phone once. Launches use the
+existing service. Use `sbclaude run --remote` to pass box options such as `-r PATH` for a read-only
+mount. Enter your first message at the prompt. Codex opens the chat on the paired host
+with the project's box as its executor. Open the same chat on your phone to continue working.
+To send the first message without opening a terminal UI,
+run `sbclaude run --remote -- "Show me the git status"` from a
+non-interactive shell.
+
+The box continues running after you close the terminal. Stop it with the `sbclaude stop -n NAME`
+command printed at launch. Executor registrations last for the lifetime of the host app server. After
+restarting the service, start a new remote box for container work.
+
+The host app server handles authentication and chat history. Codex sends the thread's executor
+tools to the box. Host-side integrations and manually entered `!` shell commands can run on the
+host. The remote workflow uses the experimental environment API in Codex CLI 0.170.0.
+
 ## Gentoo box (`--gentoo`)
 
 `--gentoo` (config key `gentoo`) runs an image built from a Gentoo stage3, for editing ebuilds and

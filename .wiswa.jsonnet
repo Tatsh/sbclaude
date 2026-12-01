@@ -25,6 +25,7 @@ local utils = import 'utils.libjsonnet';
           docker: utils.latestPypiPackageVersionCaret('docker'),
           platformdirs: utils.latestPypiPackageVersionCaret('platformdirs'),
           tomlkit: utils.latestPypiPackageVersionCaret('tomlkit'),
+          websockets: utils.latestPypiPackageVersionCaret('websockets'),
         },
         group+: {
           dev+: {

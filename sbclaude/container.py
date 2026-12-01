@@ -36,6 +36,7 @@ from platformdirs import user_cache_path
 import docker
 import docker.errors
 
+from . import remote
 from .typing import Agent, Distro
 
 if TYPE_CHECKING:
@@ -317,7 +318,7 @@ class RunSpec:
     agent: Agent = 'claude'
     """Coding agent the box runs."""
     claude_args: tuple[str, ...] = ()
-    """Arguments forwarded to the agent."""
+    """Agent arguments, or an optional first message in remote mode."""
     claude_binary: str | None = None
     """Host ``claude`` executable to mount, or ``None`` to take the first one on ``PATH``."""
     cpus: str | None = None
@@ -340,6 +341,8 @@ class RunSpec:
     """Docker network mode."""
     recover: bool = False
     """Whether to install cc-session-recover (auto-resume) into the project on start."""
+    remote: bool = False
+    """Whether the paired Codex host runs the thread with an executor in this box."""
     ro: list[Path] = field(default_factory=list)
     """Read-only mount paths."""
     rw: list[Path] = field(default_factory=list)
@@ -790,7 +793,7 @@ def config_dir(home: Path) -> Path:
 
 def build_run_argv(spec: RunSpec, *, state: str | None = None) -> tuple[list[str], Path | None]:
     """
-    Build the ``docker run`` argv for an interactive agent session.
+    Build the ``docker run`` arguments for an agent or a detached Codex executor.
 
     Parameters
     ----------
@@ -807,11 +810,12 @@ def build_run_argv(spec: RunSpec, *, state: str | None = None) -> tuple[list[str
         The argv and an optional temp settings file the caller must delete.
     """
     home = Path.home()
-    cfg_dir = config_dir(home)
     uid, gid, user = os.getuid(), os.getgid(), getpass.getuser()
     image = spec.image or DISTRO_IMAGE_TAGS[spec.distro][spec.agent]
     lifetime = ('--label', f'{STATE_LABEL}={state}') if state else ('--rm',)
     tty = ('-i', '-t') if (sys.stdin.isatty() and sys.stdout.isatty()) else ('-i',)
+    if spec.remote:
+        tty = ('--detach',)
     # no-new-privileges is dropped for a --sudo box (and only then): with it set, the kernel
     # ignores sudo's setuid bit, so escalation is impossible however the box is configured.
     no_new_privileges = () if spec.use_sudo else NO_NEW_PRIVILEGES_ARGS
@@ -823,31 +827,8 @@ def build_run_argv(spec: RunSpec, *, state: str | None = None) -> tuple[list[str
         f'HOST_UID={uid}', '-e', f'HOST_GID={gid}', '-e', f'HOST_USER={user}', '-e',
         f'HOST_HOME={home}', '-e', f'TERM={os.environ.get("TERM", "xterm-256color")}'
     ]
-    cleanup: Path | None = None
-    if agent_args := {
-            'codex': _codex_args,
-            'muse': _muse_args,
-            'opencode': _opencode_args
-    }.get(spec.agent):
-        argv += agent_args(home)
-    else:
-        argv += [
-            *_v(claude_binary(spec.claude_binary), '/usr/local/bin/claude', ro=True), *_v(cfg_dir)
-        ]
-        if os.environ.get('CLAUDE_CONFIG_DIR'):
-            argv += ['-e', f'CLAUDE_CONFIG_DIR={cfg_dir}']
-        # The legacy top-level config/auth file (only when it still lives in $HOME).
-        if (home / '.claude.json').is_file():
-            argv += _v(home / '.claude.json')
-        # The entrypoint runs the cc-session-recover installer only when this is set.
-        if spec.recover:
-            argv += ['-e', 'SBCLAUDE_RECOVER=1']
-        settings = cfg_dir / 'settings.json'
-        if settings.is_file():
-            # Mounted read-write (not :ro) so claude can save settings in-session; writes land in
-            # this throwaway temp file, leaving the host settings.json untouched.
-            cleanup = _patched_settings(settings, fullscreen=spec.fullscreen)
-            argv += _v(cleanup, cfg_dir / 'settings.json')
+    agent_args, cleanup = _agent_args(spec, home)
+    argv += agent_args
     argv += [*_v(spec.project), '-w', str(spec.project)]
     # The entrypoint writes the sudoers drop-in and restores sudo's setuid bit only when this is
     # set, so a box started without --sudo has no sudo even though the image ships it.
@@ -899,8 +880,31 @@ def build_run_argv(spec: RunSpec, *, state: str | None = None) -> tuple[list[str
             argv += build_args()
     argv += spec.extra_args
     argv.append(image)
-    argv += list(spec.claude_args)
+    if not spec.remote:
+        argv += list(spec.claude_args)
     return argv, cleanup
+
+
+def _agent_args(spec: RunSpec, home: Path) -> tuple[list[str], Path | None]:
+    if spec.agent == 'codex':
+        return _codex_args(home, executor=spec.remote), None
+    if build_args := {'muse': _muse_args, 'opencode': _opencode_args}.get(spec.agent):
+        return build_args(home), None
+    cfg_dir = config_dir(home)
+    args = [*_v(claude_binary(spec.claude_binary), '/usr/local/bin/claude', ro=True), *_v(cfg_dir)]
+    if os.environ.get('CLAUDE_CONFIG_DIR'):
+        args += ['-e', f'CLAUDE_CONFIG_DIR={cfg_dir}']
+    if (home / '.claude.json').is_file():
+        args += _v(home / '.claude.json')
+    if spec.recover:
+        args += ['-e', 'SBCLAUDE_RECOVER=1']
+    settings = cfg_dir / 'settings.json'
+    cleanup = None
+    if settings.is_file():
+        # Claude writes settings into this disposable copy.
+        cleanup = _patched_settings(settings, fullscreen=spec.fullscreen)
+        args += _v(cleanup, settings)
+    return args, cleanup
 
 
 def _opencode_args(home: Path) -> list[str]:
@@ -926,17 +930,14 @@ def _muse_args(home: Path) -> list[str]:
     ]
 
 
-def _codex_args(home: Path) -> list[str]:
-    # codex stores its configuration, credentials, and sessions under CODEX_HOME (~/.codex by
-    # default). The host directory is created before it is mounted, because Docker would otherwise
-    # create a missing source as root. The box receives no CODEX_HOME, and the directory is mounted
-    # at the default path. codex executes codex-code-mode-host as a separate helper binary.
-    codex_home = Path(os.environ.get('CODEX_HOME') or home / '.codex')
-    codex_home.mkdir(parents=True, exist_ok=True)
-    args = [
-        *_v(codex_binary(), '/usr/local/bin/codex', ro=True), '-e', 'SBCLAUDE_AGENT=codex',
-        *_v(codex_home, home / '.codex')
-    ]
+def _codex_args(home: Path, *, executor: bool) -> list[str]:
+    args = [*_v(codex_binary(), '/usr/local/bin/codex', ro=True), '-e', 'SBCLAUDE_AGENT=codex']
+    if not executor:
+        # Docker creates missing mount sources as root. Only the interactive CLI needs the host's
+        # Codex credentials and sessions. Remote executors start with a separate home.
+        codex_home = Path(os.environ.get('CODEX_HOME') or home / '.codex')
+        codex_home.mkdir(parents=True, exist_ok=True)
+        args += _v(codex_home, home / '.codex')
     if host := which('codex-code-mode-host'):
         args += _v(Path(host).resolve(), '/usr/local/bin/codex-code-mode-host', ro=True)
     return args
@@ -1641,12 +1642,10 @@ def _report_failure(code: int, seconds: float, argv: Sequence[str], stderr_tail:
 
 def run(spec: RunSpec) -> int:
     """
-    Launch an interactive agent session, retrying a box that never starts.
+    Launch an agent in the box or connect a detached executor to the paired Codex host.
 
-    A box that dies before a session begins is launched again, three attempts in all. The command
-    is rebuilt for each attempt rather than reused, so a GPU that the previous attempt's probe woke
-    is picked up by the next one. A session that ran and then ended, whatever its exit code, is
-    never retried.
+    Local sessions get up to three startup attempts. Each attempt probes the devices again in case
+    a GPU has resumed from suspend. Remote sessions use the box after the local terminal exits.
 
     Parameters
     ----------
@@ -1656,8 +1655,9 @@ def run(spec: RunSpec) -> int:
     Returns
     -------
     int
-        The container's exit code, from the last attempt made.
+        The local agent or remote terminal exit code, or zero after submitting a remote message.
     """
+    socket = remote.control_socket() if spec.remote else None
     image = spec.image or DISTRO_IMAGE_TAGS[spec.distro][spec.agent]
     if _distro_of(image):
         ensure_image(
@@ -1678,12 +1678,15 @@ def run(spec: RunSpec) -> int:
         if state:
             # Everything after the image is the agent's arguments, and -e there is not a Docker
             # option.
-            agent_args = len(spec.claude_args) + 1
+            agent_args = 1 if spec.remote else len(spec.claude_args) + 1
             options, env_file = _env_to_file(argv[:-agent_args])
             argv = [*options, *argv[-agent_args:]]
         log.debug('Running: %s', shlex.join(argv))
         started = time.monotonic()
         try:
+            if socket is not None:
+                return remote.launch(socket, argv, spec.project, spec.name, spec.network,
+                                     spec.claude_args)
             code, stderr_tail = _run_relaying_stderr(argv)
         finally:
             for path in (cleanup, env_file):

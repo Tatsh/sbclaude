@@ -1783,6 +1783,7 @@ dependencies = [
     { name = "platformdirs" },
     { name = "tomlkit" },
     { name = "typing-extensions" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -1822,6 +1823,7 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4.14.7" },
     { name = "tomlkit", specifier = ">=0.15.2" },
     { name = "typing-extensions", specifier = ">=4.16.0" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 
 [package.metadata.requires-dev]
