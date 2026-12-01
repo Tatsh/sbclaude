@@ -2018,7 +2018,13 @@ def test_build_run_argv_codex(codex_home: str | None, mocker: MockerFixture, tmp
         monkeypatch.setenv('CODEX_HOME', str(host_home))
     else:
         monkeypatch.delenv('CODEX_HOME', raising=False)
-    mocker.patch('sbclaude.container.which', side_effect=lambda name: f'/usr/bin/{name}')
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    for name in ('codex', 'codex-code-mode-host'):
+        binary = tmp_path / name
+        binary.touch(mode=0o755)
+        (bin_dir / name).symlink_to(binary)
+    monkeypatch.setenv('PATH', str(bin_dir))
     mocker.patch('sbclaude.container.Path.home', return_value=tmp_path)
     (tmp_path / '.claude').mkdir()
     (tmp_path / '.claude' / 'settings.json').write_text('{}')
@@ -2027,8 +2033,8 @@ def test_build_run_argv_codex(codex_home: str | None, mocker: MockerFixture, tmp
     argv, cleanup = container.build_run_argv(
         container.RunSpec(project=project, name='n', agent='codex'))
     assert cleanup is None
-    assert '/usr/bin/codex:/usr/local/bin/codex:ro' in argv
-    assert '/usr/bin/codex-code-mode-host:/usr/local/bin/codex-code-mode-host:ro' in argv
+    assert f'{tmp_path}/codex:/usr/local/bin/codex:ro' in argv
+    assert f'{tmp_path}/codex-code-mode-host:/usr/local/bin/codex-code-mode-host:ro' in argv
     assert 'SBCLAUDE_AGENT=codex' in argv
     assert f'{host_home}:{tmp_path}/.codex' in argv
     assert host_home.is_dir()
@@ -2036,15 +2042,19 @@ def test_build_run_argv_codex(codex_home: str | None, mocker: MockerFixture, tmp
     assert argv[argv.index('n') + 1:].count('sbclaude:codex') == 1
 
 
-def test_build_run_argv_codex_without_code_mode_host(mocker: MockerFixture, tmp_path: Path) -> None:
-    mocker.patch('sbclaude.container.which', side_effect={'codex': '/usr/bin/codex'}.get)
+def test_build_run_argv_codex_without_code_mode_host(mocker: MockerFixture, tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    binary = tmp_path / 'codex'
+    binary.touch(mode=0o755)
+    monkeypatch.setenv('PATH', str(tmp_path))
+    monkeypatch.delenv('CODEX_HOME', raising=False)
     mocker.patch('sbclaude.container.Path.home', return_value=tmp_path)
     (tmp_path / '.claude').mkdir()
     (tmp_path / '.claude' / 'settings.json').write_text('{}')
     project = tmp_path / 'proj'
     project.mkdir()
     argv, _ = container.build_run_argv(container.RunSpec(project=project, name='n', agent='codex'))
-    assert '/usr/bin/codex:/usr/local/bin/codex:ro' in argv
+    assert f'{binary}:/usr/local/bin/codex:ro' in argv
     assert not any('codex-code-mode-host' in arg for arg in argv)
 
 
