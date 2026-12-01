@@ -52,12 +52,21 @@ For unreleased features, install from a source checkout with `uv tool install .`
 
 ## Documentation
 
-- [Running boxes, command examples, and troubleshooting](docs/getting-started.rst)
-- [Codex in the terminal and on your phone](docs/codex.rst)
-- [Claude Code, opencode, Muse Code, and MCP servers](docs/agents.rst)
-- [Configuration, profiles, and secrets](docs/configuration.rst)
-- [Host access and hardening](docs/host-access.rst)
-- [Gentoo boxes and saved state](docs/gentoo.rst)
-- [Development and reverse-engineering tools](docs/tools.rst)
+- [Running boxes, command examples, and troubleshooting][getting-started]
+- [Codex in the terminal and on your phone][codex]
+- [Claude Code, opencode, Muse Code, and MCP servers][agents]
+- [Configuration, profiles, and secrets][configuration]
+- [Host access and hardening][host-access]
+- [Gentoo boxes and saved state][gentoo]
+- [Development and reverse-engineering tools][tools]
 
-The [documentation site](https://sbclaude.readthedocs.org/) includes the full command reference.
+The [documentation site][documentation] includes the full command reference.
+
+[getting-started]: https://sbclaude.readthedocs.io/en/latest/getting-started.html
+[codex]: https://sbclaude.readthedocs.io/en/latest/codex.html
+[agents]: https://sbclaude.readthedocs.io/en/latest/agents.html
+[configuration]: https://sbclaude.readthedocs.io/en/latest/configuration.html
+[host-access]: https://sbclaude.readthedocs.io/en/latest/host-access.html
+[gentoo]: https://sbclaude.readthedocs.io/en/latest/gentoo.html
+[tools]: https://sbclaude.readthedocs.io/en/latest/tools.html
+[documentation]: https://sbclaude.readthedocs.io/en/latest/
