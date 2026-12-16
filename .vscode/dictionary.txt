@@ -37,7 +37,6 @@ coveragerc
 coverallsapp
 crashpad
 ctypes
-cuda
 czkawka
 dashcam
 dataclasses
@@ -46,9 +45,7 @@ datatables
 dbus
 deark
 debugpy
-defense
 dejavu
-delenv
 descs
 dialog
 dialogs
@@ -109,7 +106,6 @@ htmlcov
 idevice
 iface
 ihdr
-incl
 ioctl
 isalpha
 isascii
@@ -156,6 +152,7 @@ libnvidia
 libpulse
 librsvg
 libsecret
+libsecret's
 libsonnet
 libsox
 libspeex
@@ -182,7 +179,6 @@ logname
 manylinux
 mknod
 mktemp
-modindex
 monkeypatch
 myproject
 mypy
@@ -336,7 +332,6 @@ winget
 wireit
 wiswa
 wiswa's
-worktrees
 writable
 xauth
 xauthority
