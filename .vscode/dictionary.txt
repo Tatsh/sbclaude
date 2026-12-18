@@ -179,6 +179,7 @@ logname
 manylinux
 mknod
 mktemp
+modeset
 monkeypatch
 myproject
 mypy
