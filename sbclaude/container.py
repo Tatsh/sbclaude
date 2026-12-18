@@ -173,8 +173,9 @@ KVM_DEVICE = Path('/dev/kvm')
 """Host KVM device, passed through for Android emulator acceleration."""
 USB_DEVICE_DIR = Path('/dev/bus/usb')
 """Host USB device tree, exposed for adb over USB."""
-NVIDIA_DEVICES = (Path('/dev/nvidia0'), Path('/dev/nvidiactl'))
-"""Host NVIDIA device nodes whose groups the box joins for GPU access."""
+NVIDIA_DEVICES = (Path('/dev/nvidia0'), Path('/dev/nvidiactl'), Path('/dev/nvidia-modeset'),
+                  Path('/dev/nvidia-uvm'), Path('/dev/nvidia-uvm-tools'))
+"""Host NVIDIA device nodes passed through as devices, whose groups the box joins."""
 GPU_PROBE = ('nvidia-smi', '-L')
 """
 Command that both wakes an NVIDIA GPU and reports whether it can be used.
@@ -660,7 +661,7 @@ def opencode_binary() -> Path:
     ------
     FileNotFoundError
         If ``opencode`` is not on ``PATH`` and the release cannot be downloaded.
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """  # ruff: ignore[extraneous-docstring-exception]
     if found := which('opencode'):
         return Path(found).resolve()
     cached = user_cache_path('sbclaude') / 'opencode'
@@ -1072,9 +1073,12 @@ def _gpu_args(*, use_x11: bool = False) -> list[str]:
     # working box on the DRM nodes below instead of one that cannot start.
     if gpu_ready():
         args += ['--gpus', 'all', '-e', f'NVIDIA_DRIVER_CAPABILITIES={caps}']
+        # Passed as devices so runc adds them to the device cgroup. With `no-cgroups = true` the
+        # toolkit only bind-mounts the nodes and opening them fails with EPERM; with `false` its
+        # own eBPF device filter can be rejected by newer kernel verifiers.
         args += [
             arg for dev in NVIDIA_DEVICES if dev.exists()
-            for arg in ('--group-add', str(dev.stat().st_gid))
+            for arg in ('--device', str(dev), '--group-add', str(dev.stat().st_gid))
         ]
     else:
         message = (f'--gpu: no NVIDIA GPU answered after {_GPU_PROBE_ATTEMPTS} attempts, so the '

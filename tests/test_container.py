@@ -803,6 +803,8 @@ def test_build_run_argv_gpu(mocker: MockerFixture, tmp_path: Path) -> None:
     assert argv[argv.index('--gpus') + 1] == 'all'
     # `graphics` is required for the GL/EGL/Vulkan userspace, not just CUDA.
     assert 'NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics' in argv
+    assert argv[argv.index('--device') + 1] == str(dev)
+    assert str(tmp_path / 'absent-nvidiactl') not in argv
     assert argv[argv.index('--group-add') + 1] == str(dev.stat().st_gid)
 
 

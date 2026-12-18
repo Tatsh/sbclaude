@@ -72,7 +72,7 @@ def main(ctx: click.Context, *, use_remote: bool) -> None:
     The host must be Linux, unless SBCLAUDE_ALLOW_UNSUPPORTED_PLATFORM is set.
 
     With no subcommand, behaves like `sbclaude run` using config defaults.
-    """  # ruff: ignore[docstring-missing-exception]
+    """  # ruff: ignore[undocumented-raised-exception]
     if sys.platform != 'linux':
         # An allow-list rather than mere presence: a guard that `=0` switches off is worse than no
         # guard, because it reads as though it is still on.
@@ -258,7 +258,7 @@ def run(
     session_recover: bool,
     debug: bool,
 ) -> None:
-    # ruff: ignore[docstring-missing-exception]
+    # ruff: ignore[undocumented-raised-exception]
     """Launch the agent in a fresh container. Arguments after ``--`` pass through to the agent."""
     setup_logging(debug=debug, loggers={'sbclaude': {}})
     proj = (project or Path.cwd()).resolve()
@@ -344,7 +344,7 @@ def run(
 
 @main.command()
 def remote_service() -> None:
-    # ruff: ignore[docstring-missing-exception]
+    # ruff: ignore[undocumented-raised-exception]
     """Install, enable, and start the Codex remote-control systemd user service."""
     try:
         remote.install_service()
@@ -497,7 +497,7 @@ def stop(name: str | None, *, all_: bool) -> None:
               is_flag=True,
               help='Open the shell as root instead of the mapped user.')
 def shell(name: str | None, *, as_root: bool) -> None:
-    # ruff: ignore[docstring-missing-exception]
+    # ruff: ignore[undocumented-raised-exception]
     """Open a debug shell inside a running box, as the user the box mirrors."""
     target = name
     if target is None:
@@ -522,7 +522,7 @@ def shell(name: str | None, *, as_root: bool) -> None:
               help='Config profile from the profiles directory, overlaid on the global '
               'config. Default: the default_profile key.')
 def build(debian_mirror: str | None, profile: str | None, *, gentoo: bool, no_cache: bool) -> None:
-    # ruff: ignore[docstring-missing-exception]
+    # ruff: ignore[undocumented-raised-exception]
     """Build the sbclaude Docker images (one per agent) for one distribution."""
     try:
         cfg = load_config(profile=profile)
@@ -576,7 +576,7 @@ def scaffold_noclip(target: Path | None, scene: str | None, *, force: bool) -> N
     Writes viewer-tests/ (glue, config, baselines/, out/) plus a getting-started guide. The
     ``webshot`` tool it drives is already installed in the box. Other harnesses, if they are ever
     added, get their own ``scaffold-<kind>`` command rather than a flag on this one.
-    """  # ruff: ignore[docstring-missing-exception]
+    """  # ruff: ignore[undocumented-raised-exception]
     target = target or Path.cwd()
     try:
         result = scaffold(target, 'noclip', scene=scene, force=force)
