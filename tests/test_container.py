@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+    from sbclaude.typing import Distro
+
 
 def _box_launches(popen: MagicMock) -> int:
     # The patched Popen also sees the git calls build_run_argv makes, which are passed through.
@@ -2006,10 +2008,61 @@ def test_codex_binary_from_path(mocker: MockerFixture, tmp_path: Path) -> None:
     assert container.codex_binary() == binary.resolve()
 
 
-def test_codex_binary_missing(mocker: MockerFixture) -> None:
+def test_codex_binary_downloads_when_missing(mocker: MockerFixture, tmp_path: Path) -> None:
     mocker.patch('sbclaude.container.which', return_value=None)
-    with pytest.raises(FileNotFoundError, match="'codex' not found on PATH"):
+    mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path)
+    mocker.patch('sbclaude.container.platform.machine', return_value='x86_64')
+    urlopen = mocker.patch('sbclaude.container.urllib.request.urlopen')
+    urlopen.return_value.__enter__.return_value = _opencode_archive(
+        'codex-x86_64-unknown-linux-musl')
+    binary = container.codex_binary()
+    assert binary == tmp_path / 'codex'
+    assert binary.read_bytes() == b'ELF'
+    assert urlopen.call_args[0][0].endswith('/codex-x86_64-unknown-linux-musl.tar.gz')
+
+
+def test_codex_binary_missing_unknown_architecture(mocker: MockerFixture, tmp_path: Path) -> None:
+    mocker.patch('sbclaude.container.which', return_value=None)
+    mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path)
+    mocker.patch('sbclaude.container.platform.machine', return_value='riscv64')
+    with pytest.raises(FileNotFoundError, match=r"'codex' not found on PATH.*riscv64"):
         container.codex_binary()
+
+
+@pytest.mark.parametrize(
+    ('soname', 'distro', 'expected'), [(b'libssl.so.4', 'debian', 'codex'),
+                                       (b'libcrypto.so.4', 'debian', 'codex'),
+                                       (b'libssl.so.3', 'debian', 'host-codex'),
+                                       (b'', 'debian', 'host-codex'),
+                                       (b'libssl.so.4', 'gentoo', 'host-codex')])
+def test_codex_binary_openssl_mismatch(soname: bytes, distro: Distro, expected: str,
+                                       mocker: MockerFixture, tmp_path: Path) -> None:
+    host = tmp_path / 'host-codex'
+    host.write_bytes(b'\x7fELF\0' + soname + b'\0')
+    mocker.patch('sbclaude.container.which', return_value=str(host))
+    mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path)
+    (tmp_path / 'codex').write_text('')
+    assert container.codex_binary(distro) == tmp_path / expected
+
+
+def test_build_run_argv_codex_download_skips_code_mode_host(
+        mocker: MockerFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (bin_dir / 'codex').write_bytes(b'libssl.so.4')
+    (bin_dir / 'codex').chmod(0o755)
+    (bin_dir / 'codex-code-mode-host').touch(mode=0o755)
+    monkeypatch.setenv('PATH', str(bin_dir))
+    monkeypatch.delenv('CODEX_HOME', raising=False)
+    mocker.patch('sbclaude.container.Path.home', return_value=tmp_path)
+    mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path / 'cache')
+    (tmp_path / 'cache').mkdir()
+    (tmp_path / 'cache' / 'codex').write_text('')
+    project = tmp_path / 'proj'
+    project.mkdir()
+    argv, _ = container.build_run_argv(container.RunSpec(project=project, name='n', agent='codex'))
+    assert f'{tmp_path}/cache/codex:/usr/local/bin/codex:ro' in argv
+    assert not any('codex-code-mode-host' in arg for arg in argv)
 
 
 @pytest.mark.parametrize('codex_home', [None, 'elsewhere'])

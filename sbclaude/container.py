@@ -18,6 +18,7 @@ import getpass
 import hashlib
 import json
 import logging
+import mmap
 import os
 import platform
 import re
@@ -40,7 +41,7 @@ from . import remote
 from .typing import Agent, Distro
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
     from docker.models.containers import Container
 
@@ -197,6 +198,34 @@ Pause between GPU probes, giving a card resuming from D3cold time to answer.
 _GPU_PROBE_TIMEOUT_SECONDS = 5.0
 """
 How long a single GPU probe may take; a wedged driver can hang one indefinitely.
+
+:meta hide-value:
+"""
+CODEX_RELEASE_URL = ('https://github.com/openai/codex/releases/latest/download/'
+                     'codex-{arch}-unknown-linux-musl.tar.gz')
+"""
+URL template of the static release archive downloaded when the host ``codex`` cannot run in the
+Debian image.
+
+The ``{arch}`` field takes a release architecture name.
+
+:meta hide-value:
+"""
+_CODEX_ARCHES = {'aarch64': 'aarch64', 'amd64': 'x86_64', 'arm64': 'aarch64', 'x86_64': 'x86_64'}
+"""
+Release architecture names for each value :py:func:`platform.machine` may report.
+
+:meta hide-value:
+"""
+_DEBIAN_OPENSSL_MAJOR = b'3'
+"""
+Major version in the ``libssl`` and ``libcrypto`` sonames the Debian image provides.
+
+:meta hide-value:
+"""
+_OPENSSL_SONAME = re.compile(rb'lib(?:crypto|ssl)\.so\.(\d+)')
+"""
+OpenSSL library sonames found in a dynamically linked executable.
 
 :meta hide-value:
 """
@@ -605,24 +634,53 @@ def claude_binary(override: str | None = None) -> Path:
     return Path(found).resolve()
 
 
-def codex_binary() -> Path:
+def codex_binary(distro: Distro = 'debian') -> Path:
     """
-    Locate the host ``codex`` binary.
+    Locate the ``codex`` binary to mount, downloading the static release if the host lacks one.
+
+    The host binary on ``PATH`` is used unless it links a ``libssl`` or ``libcrypto`` major version
+    the Debian image lacks (for example a Gentoo build against OpenSSL 4). A Gentoo box uses any
+    host binary found on ``PATH``. The download is cached under the sbclaude cache directory and is
+    never updated. Delete the cached file to fetch a newer release.
+
+    Parameters
+    ----------
+    distro : Distro
+        Distribution of the box's image.
 
     Returns
     -------
     Path
-        The resolved binary path.
+        The resolved host binary path, or the path of the cached release.
 
     Raises
     ------
     FileNotFoundError
-        If ``codex`` is not on ``PATH``.
-    """
-    if not (found := which('codex')):
-        msg = "'codex' not found on PATH"
-        raise FileNotFoundError(msg)
-    return Path(found).resolve()
+        If the host binary is missing or unusable and the release cannot be downloaded.
+    """  # ruff: ignore[extraneous-docstring-exception]
+    if found := which('codex'):
+        host = Path(found).resolve()
+        if distro == 'gentoo' or not _links_other_openssl(host):
+            return host
+        reason = f'{host} links an OpenSSL version the Debian image does not have'
+    else:
+        reason = "'codex' not found on PATH"
+    cached = user_cache_path('sbclaude') / 'codex'
+    if not cached.is_file():
+        _download_release('codex', CODEX_RELEASE_URL, _CODEX_ARCHES, cached, reason=reason)
+    return cached
+
+
+def _links_other_openssl(binary: Path) -> bool:
+    # ponytail: byte scan for the soname instead of parsing the ELF dynamic section. Only OpenSSL is
+    # checked. Parse DT_NEEDED if other libraries start to differ from the image.
+    try:
+        with binary.open('rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return bool((match := _OPENSSL_SONAME.search(data))
+                        and match[1] != _DEBIAN_OPENSSL_MAJOR)
+    except (OSError, ValueError):
+        # An empty file cannot be mapped (ValueError). An unreadable one is mounted as found.
+        return False
 
 
 def muse_binary() -> Path:
@@ -666,23 +724,31 @@ def opencode_binary() -> Path:
         return Path(found).resolve()
     cached = user_cache_path('sbclaude') / 'opencode'
     if not cached.is_file():
-        _download_opencode(cached)
+        _download_release('opencode',
+                          OPENCODE_RELEASE_URL,
+                          _OPENCODE_ARCHES,
+                          cached,
+                          reason="'opencode' not found on PATH")
     return cached
 
 
-def _download_opencode(dest: Path) -> None:
+def _download_release(name: str, url_template: str, arches: Mapping[str, str], dest: Path, *,
+                      reason: str) -> None:
     machine = platform.machine().lower()
-    if not (arch := _OPENCODE_ARCHES.get(machine)):
-        msg = f"'opencode' not found on PATH, and there is no opencode release for {machine}"
+    if not (arch := arches.get(machine)):
+        msg = f'{reason}, and there is no {name} release for {machine}'
         raise FileNotFoundError(msg)
-    url = OPENCODE_RELEASE_URL.format(arch=arch)
-    sys.stderr.write(f'sbclaude: opencode not found on PATH; downloading {url}\n')
+    url = url_template.format(arch=arch)
+    # The opencode archive stores the binary as `opencode`, and the codex archive stores it under
+    # the archive stem (`codex-x86_64-unknown-linux-musl`).
+    member_names = {name, Path(url).name.removesuffix('.tar.gz')}
+    sys.stderr.write(f'sbclaude: {reason}; downloading {url}\n')
     dest.parent.mkdir(parents=True, exist_ok=True)
     # The binary is written to a temporary file beside the destination and renamed into place. An
     # interrupted download or a second box downloading at the same time then never produces a
     # truncated binary to be mounted.
-    fd, name = tempfile.mkstemp(dir=dest.parent, prefix='opencode.', suffix='.partial')
-    partial = Path(name)
+    fd, partial_name = tempfile.mkstemp(dir=dest.parent, prefix=f'{name}.', suffix='.partial')
+    partial = Path(partial_name)
     found = False
     try:
         with (
@@ -695,17 +761,17 @@ def _download_opencode(dest: Path) -> None:
             # cannot place anything outside the cache directory.
             for member in tar:
                 if member.isfile() and Path(
-                        member.name).name == 'opencode' and (src := tar.extractfile(member)):
+                        member.name).name in member_names and (src := tar.extractfile(member)):
                     shutil.copyfileobj(src, out)
                     found = True
                     break
     except (OSError, tarfile.TarError) as e:
         partial.unlink(missing_ok=True)
-        msg = f'could not download opencode from {url}: {e}'
+        msg = f'could not download {name} from {url}: {e}'
         raise FileNotFoundError(msg) from e
     if not found:
         partial.unlink(missing_ok=True)
-        msg = f'{url} has no opencode binary in it'
+        msg = f'{url} has no {name} binary'
         raise FileNotFoundError(msg)
     partial.chmod(0o755)
     partial.replace(dest)
@@ -888,7 +954,7 @@ def build_run_argv(spec: RunSpec, *, state: str | None = None) -> tuple[list[str
 
 def _agent_args(spec: RunSpec, home: Path) -> tuple[list[str], Path | None]:
     if spec.agent == 'codex':
-        return _codex_args(home, executor=spec.remote), None
+        return _codex_args(home, distro=spec.distro, executor=spec.remote), None
     if build_args := {'muse': _muse_args, 'opencode': _opencode_args}.get(spec.agent):
         return build_args(home), None
     cfg_dir = config_dir(home)
@@ -931,15 +997,18 @@ def _muse_args(home: Path) -> list[str]:
     ]
 
 
-def _codex_args(home: Path, *, executor: bool) -> list[str]:
-    args = [*_v(codex_binary(), '/usr/local/bin/codex', ro=True), '-e', 'SBCLAUDE_AGENT=codex']
+def _codex_args(home: Path, *, distro: Distro, executor: bool) -> list[str]:
+    codex = codex_binary(distro)
+    args = [*_v(codex, '/usr/local/bin/codex', ro=True), '-e', 'SBCLAUDE_AGENT=codex']
     if not executor:
         # Docker creates missing mount sources as root. Only the interactive CLI needs the host's
         # Codex credentials and sessions. Remote executors start with a separate home.
         codex_home = Path(os.environ.get('CODEX_HOME') or home / '.codex')
         codex_home.mkdir(parents=True, exist_ok=True)
         args += _v(codex_home, home / '.codex')
-    if host := which('codex-code-mode-host'):
+    # The host `codex-code-mode-host` belongs to the host build and is not paired with a downloaded
+    # release.
+    if codex != user_cache_path('sbclaude') / 'codex' and (host := which('codex-code-mode-host')):
         args += _v(Path(host).resolve(), '/usr/local/bin/codex-code-mode-host', ro=True)
     return args
 
