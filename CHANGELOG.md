@@ -34,8 +34,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--agent codex` (config key `agent`) runs Codex in the box instead of Claude Code. The host
   `codex` and, when present, `codex-code-mode-host` on `PATH` are mounted read-only. When `PATH`
   has no `codex`, or the host build links an OpenSSL major version absent from the Debian image (a
-  Gentoo build against OpenSSL 4, for example), the official static musl release is downloaded to
-  `~/.cache/sbclaude/codex` and mounted without `codex-code-mode-host`. A Gentoo box uses the host
+  Gentoo build against OpenSSL 4, for example), the official static musl `codex` and
+  `codex-code-mode-host` from one release are downloaded to `~/.cache/sbclaude` and mounted
+  together. When either file is missing from the cache, both are downloaded again. A Gentoo box
+  uses the host
   `codex` whenever `PATH` has one. `codex` runs with `--dangerously-bypass-approvals-and-sandbox`
   and with its update check off. `~/.codex` (or the host `CODEX_HOME`) is mounted read-write. A
   Codex box runs `sbclaude:codex` (`sbclaude-gentoo:codex` under `--gentoo`).

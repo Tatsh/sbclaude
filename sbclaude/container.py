@@ -202,12 +202,19 @@ How long a single GPU probe may take; a wedged driver can hang one indefinitely.
 :meta hide-value:
 """
 CODEX_RELEASE_URL = ('https://github.com/openai/codex/releases/latest/download/'
-                     'codex-{arch}-unknown-linux-musl.tar.gz')
+                     '{name}-{arch}-unknown-linux-musl.tar.gz')
 """
-URL template of the static release archive downloaded when the host ``codex`` cannot run in the
+URL template of the static release archives downloaded when the host ``codex`` cannot run in the
 Debian image.
 
-The ``{arch}`` field takes a release architecture name.
+The ``{name}`` field takes ``codex`` or ``codex-code-mode-host``, and the ``{arch}`` field takes a
+release architecture name.
+
+:meta hide-value:
+"""
+_CODE_MODE_HOST = 'codex-code-mode-host'
+"""
+Name of the helper executable Codex runs for code mode.
 
 :meta hide-value:
 """
@@ -640,8 +647,9 @@ def codex_binary(distro: Distro = 'debian') -> Path:
 
     The host binary on ``PATH`` is used unless it links a ``libssl`` or ``libcrypto`` major version
     the Debian image lacks (for example a Gentoo build against OpenSSL 4). A Gentoo box uses any
-    host binary found on ``PATH``. The download is cached under the sbclaude cache directory and is
-    never updated. Delete the cached file to fetch a newer release.
+    host binary found on ``PATH``. The release ``codex`` and its ``codex-code-mode-host`` are
+    downloaded together to the sbclaude cache directory and are never updated. Delete either cached
+    file to fetch a newer release.
 
     Parameters
     ----------
@@ -666,8 +674,15 @@ def codex_binary(distro: Distro = 'debian') -> Path:
     else:
         reason = "'codex' not found on PATH"
     cached = user_cache_path('sbclaude') / 'codex'
-    if not cached.is_file():
-        _download_release('codex', CODEX_RELEASE_URL, _CODEX_ARCHES, cached, reason=reason)
+    # Both files come from one release. When the cache has only one of them, both are downloaded
+    # again.
+    if not (cached.is_file() and cached.with_name(_CODE_MODE_HOST).is_file()):
+        for name in ('codex', _CODE_MODE_HOST):
+            _download_release(name,
+                              CODEX_RELEASE_URL,
+                              _CODEX_ARCHES,
+                              cached.with_name(name),
+                              reason=reason)
     return cached
 
 
@@ -738,9 +753,9 @@ def _download_release(name: str, url_template: str, arches: Mapping[str, str], d
     if not (arch := arches.get(machine)):
         msg = f'{reason}, and there is no {name} release for {machine}'
         raise FileNotFoundError(msg)
-    url = url_template.format(arch=arch)
-    # The opencode archive stores the binary as `opencode`, and the codex archive stores it under
-    # the archive stem (`codex-x86_64-unknown-linux-musl`).
+    url = url_template.format(arch=arch, name=name)
+    # The opencode archive stores the binary as `opencode`, and the codex and codex-code-mode-host
+    # archives store it under the archive stem (`codex-x86_64-unknown-linux-musl`).
     member_names = {name, Path(url).name.removesuffix('.tar.gz')}
     sys.stderr.write(f'sbclaude: {reason}; downloading {url}\n')
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1006,10 +1021,12 @@ def _codex_args(home: Path, *, distro: Distro, executor: bool) -> list[str]:
         codex_home = Path(os.environ.get('CODEX_HOME') or home / '.codex')
         codex_home.mkdir(parents=True, exist_ok=True)
         args += _v(codex_home, home / '.codex')
-    # The host `codex-code-mode-host` belongs to the host build and is not paired with a downloaded
-    # release.
-    if codex != user_cache_path('sbclaude') / 'codex' and (host := which('codex-code-mode-host')):
-        args += _v(Path(host).resolve(), '/usr/local/bin/codex-code-mode-host', ro=True)
+    # The host `codex-code-mode-host` belongs to the host build. A downloaded `codex` is paired with
+    # the `codex-code-mode-host` from the same release.
+    if codex == user_cache_path('sbclaude') / 'codex':
+        args += _v(codex.with_name(_CODE_MODE_HOST), f'/usr/local/bin/{_CODE_MODE_HOST}', ro=True)
+    elif host := which(_CODE_MODE_HOST):
+        args += _v(Path(host).resolve(), f'/usr/local/bin/{_CODE_MODE_HOST}', ro=True)
     return args
 
 

@@ -2013,12 +2013,34 @@ def test_codex_binary_downloads_when_missing(mocker: MockerFixture, tmp_path: Pa
     mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path)
     mocker.patch('sbclaude.container.platform.machine', return_value='x86_64')
     urlopen = mocker.patch('sbclaude.container.urllib.request.urlopen')
-    urlopen.return_value.__enter__.return_value = _opencode_archive(
-        'codex-x86_64-unknown-linux-musl')
+    urlopen.return_value.__enter__.side_effect = [
+        _opencode_archive('codex-x86_64-unknown-linux-musl'),
+        _opencode_archive('codex-code-mode-host-x86_64-unknown-linux-musl')
+    ]
     binary = container.codex_binary()
     assert binary == tmp_path / 'codex'
     assert binary.read_bytes() == b'ELF'
-    assert urlopen.call_args[0][0].endswith('/codex-x86_64-unknown-linux-musl.tar.gz')
+    assert (tmp_path / 'codex-code-mode-host').read_bytes() == b'ELF'
+    assert [call[0][0].rsplit('/', 1)[1] for call in urlopen.call_args_list] == [
+        'codex-x86_64-unknown-linux-musl.tar.gz',
+        'codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz'
+    ]
+
+
+def test_codex_binary_downloads_again_without_code_mode_host(mocker: MockerFixture,
+                                                             tmp_path: Path) -> None:
+    mocker.patch('sbclaude.container.which', return_value=None)
+    mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path)
+    mocker.patch('sbclaude.container.platform.machine', return_value='x86_64')
+    (tmp_path / 'codex').write_text('old')
+    urlopen = mocker.patch('sbclaude.container.urllib.request.urlopen')
+    urlopen.return_value.__enter__.side_effect = [
+        _opencode_archive('codex-x86_64-unknown-linux-musl'),
+        _opencode_archive('codex-code-mode-host-x86_64-unknown-linux-musl')
+    ]
+    container.codex_binary()
+    assert (tmp_path / 'codex').read_bytes() == b'ELF'
+    assert (tmp_path / 'codex-code-mode-host').read_bytes() == b'ELF'
 
 
 def test_codex_binary_missing_unknown_architecture(mocker: MockerFixture, tmp_path: Path) -> None:
@@ -2042,10 +2064,11 @@ def test_codex_binary_openssl_mismatch(soname: bytes, distro: Distro, expected: 
     mocker.patch('sbclaude.container.which', return_value=str(host))
     mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path)
     (tmp_path / 'codex').write_text('')
+    (tmp_path / 'codex-code-mode-host').write_text('')
     assert container.codex_binary(distro) == tmp_path / expected
 
 
-def test_build_run_argv_codex_download_skips_code_mode_host(
+def test_build_run_argv_codex_download_mounts_downloaded_code_mode_host(
         mocker: MockerFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
@@ -2058,11 +2081,13 @@ def test_build_run_argv_codex_download_skips_code_mode_host(
     mocker.patch('sbclaude.container.user_cache_path', return_value=tmp_path / 'cache')
     (tmp_path / 'cache').mkdir()
     (tmp_path / 'cache' / 'codex').write_text('')
+    (tmp_path / 'cache' / 'codex-code-mode-host').write_text('')
     project = tmp_path / 'proj'
     project.mkdir()
     argv, _ = container.build_run_argv(container.RunSpec(project=project, name='n', agent='codex'))
     assert f'{tmp_path}/cache/codex:/usr/local/bin/codex:ro' in argv
-    assert not any('codex-code-mode-host' in arg for arg in argv)
+    assert (f'{tmp_path}/cache/codex-code-mode-host:/usr/local/bin/codex-code-mode-host:ro' in argv)
+    assert not any(arg.startswith(f'{bin_dir}/codex-code-mode-host') for arg in argv)
 
 
 @pytest.mark.parametrize('codex_home', [None, 'elsewhere'])

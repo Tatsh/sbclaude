@@ -6,10 +6,11 @@ Use the native Linux Codex executable on the host. sbclaude mounts it read-only 
 package directory and cannot run from the executable mount alone.
 
 When ``codex`` is not on ``PATH``, or the host build links an OpenSSL major version the Debian image
-lacks (a Gentoo build against OpenSSL 4, for example), sbclaude downloads the latest static Linux
-release from GitHub to ``~/.cache/sbclaude/codex`` and mounts the downloaded build instead, without
-``codex-code-mode-host``. Later boxes reuse the download. Delete ``~/.cache/sbclaude/codex`` to
-fetch a newer release. A Gentoo box uses any host build found on ``PATH``.
+lacks (a Gentoo build against OpenSSL 4, for example), sbclaude downloads ``codex`` and
+``codex-code-mode-host`` from the latest static Linux release on GitHub to ``~/.cache/sbclaude`` and
+mounts both instead of the host build. Later boxes reuse the download. Delete
+``~/.cache/sbclaude/codex`` to fetch a newer release. A Gentoo box uses any host build found on
+``PATH``.
 
 One chat in the terminal and on your phone
 ------------------------------------------
